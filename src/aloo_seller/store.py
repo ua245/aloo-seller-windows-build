@@ -82,11 +82,19 @@ class Store:
                     cost_batch_id INTEGER NOT NULL REFERENCES cost_batches(id),
                     quantity INTEGER NOT NULL, received_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS alerts (
+                    id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id),
+                    sku TEXT NOT NULL, field TEXT NOT NULL, old_value TEXT NOT NULL,
+                    new_value TEXT NOT NULL, occurred_at TEXT NOT NULL,
+                    source TEXT NOT NULL, reference TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open', resolution_note TEXT,
+                    UNIQUE(profile_id,sku,field,old_value,new_value,occurred_at,source,reference)
+                );
             """)
             if db.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
-                db.execute("INSERT INTO schema_version VALUES (6)")
+                db.execute("INSERT INTO schema_version VALUES (7)")
             else:
-                db.execute("UPDATE schema_version SET version = 6 WHERE version < 6")
+                db.execute("UPDATE schema_version SET version = 7 WHERE version < 7")
 
     def _connect(self):
         db = sqlite3.connect(self.path)
@@ -204,6 +212,29 @@ class Store:
 
     def list_purchase_orders(self, profile_id: str) -> list[dict]:
         return self._list("purchase_orders", profile_id)
+
+    def record_alert(self, profile_id: str, sku: str, field: str, old_value: str,
+                     new_value: str, occurred_at: str, source: str, reference: str) -> int:
+        with self._connect() as db:
+            db.execute("""INSERT OR IGNORE INTO alerts
+                (profile_id,sku,field,old_value,new_value,occurred_at,source,reference)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (profile_id, sku, field, old_value, new_value, occurred_at, source, reference))
+            return db.execute("""SELECT id FROM alerts WHERE profile_id=? AND sku=? AND field=?
+                AND old_value=? AND new_value=? AND occurred_at=? AND source=? AND reference=?""",
+                (profile_id, sku, field, old_value, new_value, occurred_at, source, reference)).fetchone()[0]
+
+    def resolve_alert(self, alert_id: int, note: str) -> None:
+        if not note.strip():
+            raise ValueError("resolution note is required")
+        with self._connect() as db:
+            cursor = db.execute("UPDATE alerts SET status='resolved', resolution_note=? WHERE id=?",
+                                (note.strip(), alert_id))
+            if cursor.rowcount == 0:
+                raise ValueError("unknown alert")
+
+    def list_alerts(self, profile_id: str) -> list[dict]:
+        return self._list("alerts", profile_id)
 
     def save_listing_draft(self, profile_id: str, sku: str, title: str, bullets: list[str],
                            description: str, backend_terms: str) -> int:
