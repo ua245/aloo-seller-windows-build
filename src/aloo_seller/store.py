@@ -63,11 +63,18 @@ class Store:
                     source TEXT NOT NULL, observed_at TEXT NOT NULL,
                     PRIMARY KEY (profile_id, query, url)
                 );
+                CREATE TABLE IF NOT EXISTS stock_snapshots (
+                    id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id),
+                    sku TEXT NOT NULL, observed_at TEXT NOT NULL,
+                    fulfillable INTEGER NOT NULL, inbound INTEGER NOT NULL,
+                    reserved INTEGER NOT NULL, unfulfillable INTEGER NOT NULL,
+                    source TEXT NOT NULL, imported_at TEXT NOT NULL, reference TEXT NOT NULL
+                );
             """)
             if db.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
-                db.execute("INSERT INTO schema_version VALUES (4)")
+                db.execute("INSERT INTO schema_version VALUES (5)")
             else:
-                db.execute("UPDATE schema_version SET version = 4 WHERE version < 4")
+                db.execute("UPDATE schema_version SET version = 5 WHERE version < 5")
 
     def _connect(self):
         db = sqlite3.connect(self.path)
@@ -112,13 +119,15 @@ class Store:
             "orders": ("order_id", "sku", "ordered_at", "quantity", "item_revenue", "shipping_revenue", "amazon_fees", "refunds"),
             "costs": ("sku", "received_at", "quantity", "unit_cost"),
             "expenses": ("expense_id", "incurred_at", "amount", "category", "sku"),
+            "stock": ("sku", "observed_at", "fulfillable", "inbound", "reserved", "unfulfillable"),
         }[kind]
-        table = {"orders": "orders", "costs": "cost_batches", "expenses": "expenses"}[kind]
+        table = {"orders": "orders", "costs": "cost_batches", "expenses": "expenses",
+                 "stock": "stock_snapshots"}[kind]
         with self._connect() as db:
             exists = db.execute("SELECT 1 FROM imports WHERE id = ?", (import_id,)).fetchone()
             if exists:
                 return False
-            names = ("profile_id",) + columns + ("source", "observed_at", "reference")
+            names = ("profile_id",) + columns + ("source", "imported_at" if kind == "stock" else "observed_at", "reference")
             placeholders = ",".join("?" for _ in names)
             for row in rows:
                 values = (profile_id,) + tuple(row[name] for name in columns) + ("csv", observed_at, reference)
@@ -138,6 +147,9 @@ class Store:
 
     def list_expenses(self, profile_id: str) -> list[dict]:
         return self._list("expenses", profile_id)
+
+    def list_stock_snapshots(self, profile_id: str) -> list[dict]:
+        return self._list("stock_snapshots", profile_id)
 
     def save_listing_draft(self, profile_id: str, sku: str, title: str, bullets: list[str],
                            description: str, backend_terms: str) -> int:

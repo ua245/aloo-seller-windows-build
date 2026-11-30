@@ -9,15 +9,17 @@ from typing import Literal
 from .store import Store
 
 
-Kind = Literal["orders", "costs", "expenses"]
+Kind = Literal["orders", "costs", "expenses", "stock"]
 HEADERS = {
     "orders": ("order_id", "sku", "ordered_at", "quantity", "item_revenue", "shipping_revenue", "amazon_fees", "refunds"),
     "costs": ("sku", "received_at", "quantity", "unit_cost"),
     "expenses": ("expense_id", "incurred_at", "amount", "category", "sku"),
+    "stock": ("sku", "observed_at", "fulfillable", "inbound", "reserved", "unfulfillable"),
 }
 MONEY = {"item_revenue", "shipping_revenue", "amazon_fees", "refunds", "unit_cost", "amount"}
-DATES = {"ordered_at", "received_at", "incurred_at"}
+DATES = {"ordered_at", "received_at", "incurred_at", "observed_at"}
 POSITIVE = {"quantity"}
+NONNEGATIVE = {"fulfillable", "inbound", "reserved", "unfulfillable"}
 
 
 @dataclass
@@ -53,6 +55,13 @@ def _parse_row(row: dict[str, str], headers: tuple[str, ...]) -> dict:
                 raise ValueError(f"{name} must be a positive integer") from exc
             if parsed[name] <= 0:
                 raise ValueError(f"{name} must be a positive integer")
+        elif name in NONNEGATIVE:
+            try:
+                parsed[name] = int(value)
+            except ValueError as exc:
+                raise ValueError(f"{name} must be a nonnegative integer") from exc
+            if parsed[name] < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
         else:
             parsed[name] = value or None
     return parsed
