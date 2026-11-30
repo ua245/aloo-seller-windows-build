@@ -24,9 +24,31 @@ class Store:
                 CREATE TABLE IF NOT EXISTS imports (
                     id TEXT PRIMARY KEY, digest TEXT NOT NULL, kind TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS orders (
+                    profile_id TEXT NOT NULL REFERENCES profiles(id), order_id TEXT NOT NULL,
+                    sku TEXT NOT NULL, ordered_at TEXT NOT NULL, quantity INTEGER NOT NULL,
+                    item_revenue INTEGER NOT NULL, shipping_revenue INTEGER NOT NULL,
+                    amazon_fees INTEGER NOT NULL, refunds INTEGER NOT NULL,
+                    source TEXT NOT NULL, observed_at TEXT NOT NULL, reference TEXT NOT NULL,
+                    PRIMARY KEY (profile_id, order_id, sku)
+                );
+                CREATE TABLE IF NOT EXISTS cost_batches (
+                    id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id),
+                    sku TEXT NOT NULL, received_at TEXT NOT NULL, quantity INTEGER NOT NULL,
+                    unit_cost INTEGER NOT NULL, source TEXT NOT NULL,
+                    observed_at TEXT NOT NULL, reference TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS expenses (
+                    profile_id TEXT NOT NULL REFERENCES profiles(id), expense_id TEXT NOT NULL,
+                    incurred_at TEXT NOT NULL, amount INTEGER NOT NULL, category TEXT NOT NULL,
+                    sku TEXT, source TEXT NOT NULL, observed_at TEXT NOT NULL, reference TEXT NOT NULL,
+                    PRIMARY KEY (profile_id, expense_id)
+                );
             """)
             if db.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
-                db.execute("INSERT INTO schema_version VALUES (1)")
+                db.execute("INSERT INTO schema_version VALUES (2)")
+            else:
+                db.execute("UPDATE schema_version SET version = 2 WHERE version < 2")
 
     def _connect(self):
         db = sqlite3.connect(self.path)
@@ -64,3 +86,36 @@ class Store:
         with self._connect() as db:
             cursor = db.execute("INSERT OR IGNORE INTO imports VALUES (?, ?, ?)", (import_id, digest, kind))
             return cursor.rowcount == 1
+
+    def import_rows(self, profile_id: str, kind: str, digest: str, rows: list[dict], reference: str, observed_at: str) -> bool:
+        import_id = f"{profile_id}:{kind}:{digest}"
+        columns = {
+            "orders": ("order_id", "sku", "ordered_at", "quantity", "item_revenue", "shipping_revenue", "amazon_fees", "refunds"),
+            "costs": ("sku", "received_at", "quantity", "unit_cost"),
+            "expenses": ("expense_id", "incurred_at", "amount", "category", "sku"),
+        }[kind]
+        table = {"orders": "orders", "costs": "cost_batches", "expenses": "expenses"}[kind]
+        with self._connect() as db:
+            exists = db.execute("SELECT 1 FROM imports WHERE id = ?", (import_id,)).fetchone()
+            if exists:
+                return False
+            names = ("profile_id",) + columns + ("source", "observed_at", "reference")
+            placeholders = ",".join("?" for _ in names)
+            for row in rows:
+                values = (profile_id,) + tuple(row[name] for name in columns) + ("csv", observed_at, reference)
+                db.execute(f"INSERT INTO {table} ({','.join(names)}) VALUES ({placeholders})", values)
+            db.execute("INSERT INTO imports VALUES (?, ?, ?)", (import_id, digest, kind))
+        return True
+
+    def _list(self, table: str, profile_id: str) -> list[dict]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute(f"SELECT * FROM {table} WHERE profile_id = ? ORDER BY rowid", (profile_id,))]
+
+    def list_orders(self, profile_id: str) -> list[dict]:
+        return self._list("orders", profile_id)
+
+    def list_cost_batches(self, profile_id: str) -> list[dict]:
+        return self._list("cost_batches", profile_id)
+
+    def list_expenses(self, profile_id: str) -> list[dict]:
+        return self._list("expenses", profile_id)
