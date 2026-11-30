@@ -32,12 +32,29 @@ def smoke(directory: Path) -> int:
     return 0 if report.net_profit == 700 else 1
 
 
+def gui_smoke(directory: Path) -> int:
+    from PySide6.QtWidgets import QApplication
+    from .ui import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    store = Store(directory / "aloo-seller.db")
+    ensure_profiles(store)
+    window = MainWindow(store)
+    window.show()
+    app.processEvents()
+    window.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="Aloo Seller")
     parser.add_argument("--smoke", type=Path)
+    parser.add_argument("--gui-smoke", type=Path)
     args = parser.parse_args(argv)
     if args.smoke:
         return smoke(args.smoke)
+    if args.gui_smoke:
+        return gui_smoke(args.gui_smoke)
     from PySide6.QtCore import QStandardPaths
     from PySide6.QtWidgets import QApplication
     from .ui import MainWindow

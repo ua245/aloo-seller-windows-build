@@ -30,6 +30,10 @@ jobs:
           $process = Start-Process -FilePath .\dist\AlooSeller.exe -ArgumentList @('--smoke', $smoke) -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Executable smoke failed: $($process.ExitCode)" }
           if (-not (Test-Path (Join-Path $smoke 'aloo-seller.db'))) { throw 'Database missing after smoke' }
+          $gui = Join-Path $env:RUNNER_TEMP 'aloo-gui-smoke'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $guiProcess = Start-Process -FilePath .\dist\AlooSeller.exe -ArgumentList @('--gui-smoke', $gui) -Wait -PassThru
+          if ($guiProcess.ExitCode -ne 0) { throw "GUI smoke failed: $($guiProcess.ExitCode)" }
       - name: Write checksum
         shell: pwsh
         run: |
