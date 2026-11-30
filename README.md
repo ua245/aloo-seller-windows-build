@@ -1,0 +1,25 @@
+# Aloo Seller
+
+A Windows desktop app for Amazon seller records. The current build imports orders, COGS batches and expenses, then calculates FIFO profit by marketplace. It is the first slice of the [approved suite design](docs/superpowers/specs/2026-11-30-aloo-seller-design.md).
+
+## Run locally
+
+Use Python 3.12 and install `.[dev]`, then run `python -m aloo_seller`. The app creates its SQLite database in the user's application-data folder. The UK and US profiles are separate. No live Amazon connection is in this slice.
+
+## CSV imports
+
+Choose **Import CSV** and select the file type. Amounts are in the selected marketplace currency, with two decimal places. Dates use `YYYY-MM-DD`. Each file is transactional and identical content is imported once per profile and type.
+
+Orders: `order_id,sku,ordered_at,quantity,item_revenue,shipping_revenue,amazon_fees,refunds`
+
+Costs: `sku,received_at,quantity,unit_cost`
+
+Expenses: `expense_id,incurred_at,amount,category,sku` (SKU can be blank)
+
+Missing cost batches leave net profit unavailable. Imported data is labelled as local data rather than Amazon-verified data.
+
+## Build
+
+The Windows workflow builds `AlooSeller.exe` as one file, runs its smoke mode, and uploads the executable and SHA-256 checksum. For a local service smoke check: `python -m aloo_seller --smoke /tmp/aloo-smoke`.
+
+UI direction uses [unslop](https://github.com/heydamir/unslop), by Damir Sokolovsky, CC BY 4.0.
