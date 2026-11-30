@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 from .models import MarketplaceProfile, Product, Provenance
@@ -70,11 +71,22 @@ class Store:
                     reserved INTEGER NOT NULL, unfulfillable INTEGER NOT NULL,
                     source TEXT NOT NULL, imported_at TEXT NOT NULL, reference TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS purchase_orders (
+                    id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id),
+                    sku TEXT NOT NULL, quantity INTEGER NOT NULL, received_quantity INTEGER NOT NULL DEFAULT 0,
+                    unit_cost INTEGER NOT NULL, ordered_at TEXT NOT NULL, expected_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open'
+                );
+                CREATE TABLE IF NOT EXISTS purchase_receipts (
+                    id INTEGER PRIMARY KEY, purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+                    cost_batch_id INTEGER NOT NULL REFERENCES cost_batches(id),
+                    quantity INTEGER NOT NULL, received_at TEXT NOT NULL
+                );
             """)
             if db.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
-                db.execute("INSERT INTO schema_version VALUES (5)")
+                db.execute("INSERT INTO schema_version VALUES (6)")
             else:
-                db.execute("UPDATE schema_version SET version = 5 WHERE version < 5")
+                db.execute("UPDATE schema_version SET version = 6 WHERE version < 6")
 
     def _connect(self):
         db = sqlite3.connect(self.path)
@@ -150,6 +162,48 @@ class Store:
 
     def list_stock_snapshots(self, profile_id: str) -> list[dict]:
         return self._list("stock_snapshots", profile_id)
+
+    def create_purchase_order(self, profile_id: str, sku: str, quantity: int, unit_cost: int,
+                              ordered_at: date, expected_at: date) -> int:
+        if not sku.strip() or quantity <= 0 or unit_cost < 0:
+            raise ValueError("SKU and positive quantity with nonnegative unit cost are required")
+        if expected_at < ordered_at:
+            raise ValueError("expected date cannot precede ordered date")
+        with self._connect() as db:
+            cursor = db.execute("""INSERT INTO purchase_orders
+                (profile_id,sku,quantity,unit_cost,ordered_at,expected_at)
+                VALUES (?,?,?,?,?,?)""",
+                (profile_id, sku.strip(), quantity, unit_cost, ordered_at.isoformat(), expected_at.isoformat()))
+            return cursor.lastrowid
+
+    def receive_purchase_order(self, order_id: int, received_at: date, quantity: int) -> int:
+        if quantity <= 0:
+            raise ValueError("receipt quantity must be positive")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            order = db.execute("SELECT * FROM purchase_orders WHERE id=?", (order_id,)).fetchone()
+            if order is None:
+                raise ValueError("unknown purchase order")
+            if quantity > order["quantity"] - order["received_quantity"]:
+                raise ValueError("receipt exceeds remaining quantity")
+            if received_at.isoformat() < order["ordered_at"]:
+                raise ValueError("receipt date cannot precede order")
+            cursor = db.execute("""INSERT INTO cost_batches
+                (profile_id,sku,received_at,quantity,unit_cost,source,observed_at,reference)
+                VALUES (?,?,?,?,?,'purchase_order',CURRENT_TIMESTAMP,?)""",
+                (order["profile_id"], order["sku"], received_at.isoformat(), quantity,
+                 order["unit_cost"], str(order_id)))
+            batch_id = cursor.lastrowid
+            db.execute("""INSERT INTO purchase_receipts
+                (purchase_order_id,cost_batch_id,quantity,received_at) VALUES (?,?,?,?)""",
+                (order_id, batch_id, quantity, received_at.isoformat()))
+            received = order["received_quantity"] + quantity
+            db.execute("UPDATE purchase_orders SET received_quantity=?, status=? WHERE id=?",
+                       (received, "received" if received == order["quantity"] else "partial", order_id))
+            return batch_id
+
+    def list_purchase_orders(self, profile_id: str) -> list[dict]:
+        return self._list("purchase_orders", profile_id)
 
     def save_listing_draft(self, profile_id: str, sku: str, title: str, bullets: list[str],
                            description: str, backend_terms: str) -> int:
