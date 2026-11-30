@@ -15,7 +15,8 @@ from .store import Store
 
 
 STYLE = """
-QMainWindow, QWidget { background: #F7F6F3; color: #282B29; font-family: 'Segoe UI'; font-size: 13px; }
+QMainWindow, QWidget#root, QWidget#content { background: #F7F6F3; color: #282B29; font-family: 'Segoe UI'; font-size: 13px; }
+QLabel { background: transparent; color: #282B29; font-family: 'Segoe UI'; font-size: 13px; }
 QFrame#sidebar { background: #EEEDE9; border-right: 1px solid #DEDCD6; }
 QLabel#brand { font-size: 20px; font-weight: 600; }
 QLabel#page_title { font-size: 24px; font-weight: 600; }
@@ -80,6 +81,7 @@ class MainWindow(QMainWindow):
         self.pool = QThreadPool.globalInstance()
         self._jobs = []
         root = QWidget()
+        root.setObjectName("root")
         self.setCentralWidget(root)
         shell = QHBoxLayout(root)
         shell.setContentsMargins(0, 0, 0, 0)
@@ -115,6 +117,7 @@ class MainWindow(QMainWindow):
         shell.addWidget(sidebar)
 
         content = QWidget()
+        content.setObjectName("content")
         body = QVBoxLayout(content)
         body.setContentsMargins(32, 28, 32, 28)
         body.setSpacing(20)
@@ -142,6 +145,11 @@ class MainWindow(QMainWindow):
         self.table.setAlternatingRowColors(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         body.addWidget(self.table, 1)
+        self.empty_label = QLabel("No orders yet\n\nImport an orders CSV to see sales here")
+        self.empty_label.setObjectName("empty_state")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setStyleSheet("color: #68706C; background: #FFFFFF; border: 1px solid #E4E2DC; border-radius: 12px;")
+        body.addWidget(self.empty_label, 1)
         self.status = QLabel("Import orders, costs and expenses to calculate profit")
         self.status.setObjectName("subtle")
         body.addWidget(self.status)
@@ -164,14 +172,16 @@ class MainWindow(QMainWindow):
             item = self.metrics.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-        for label, value, note in (
-            ("Revenue", self._money(report.revenue), "Imported orders"),
-            ("Net profit", self._money(report.net_profit), "After known costs" if report.net_profit is not None else "COGS missing"),
-            ("Amazon fees", self._money(report.fees), "Imported orders"),
-            ("Units without cost", str(report.unpriced_units), "Review COGS batches"),
+        for label, value, note, stretch in (
+            ("Revenue", self._money(report.revenue), "Imported orders", 2),
+            ("Net profit", self._money(report.net_profit), "After known costs" if report.net_profit is not None else "COGS missing", 2),
+            ("Amazon fees", self._money(report.fees), "Imported orders", 1),
+            ("Units without cost", str(report.unpriced_units), "Review COGS batches", 1),
         ):
-            self.metrics.addWidget(_metric(label, value, note))
+            self.metrics.addWidget(_metric(label, value, note), stretch)
         orders = self.store.list_orders(profile_id)
+        self.table.setVisible(bool(orders))
+        self.empty_label.setVisible(not orders)
         self.table.setRowCount(len(orders))
         for index, row in enumerate(orders):
             values = [row["ordered_at"], row["order_id"], row["sku"], str(row["quantity"]),

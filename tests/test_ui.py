@@ -14,4 +14,9 @@ def test_dashboard_has_source_labels_and_import_action(tmp_path, monkeypatch):
     assert window.windowTitle() == "Aloo Seller"
     assert window.findChild(type(window.import_button), "import_button").text() == "Import CSV"
     assert "Source: local imports" in window.source_label.text()
+    assert window.empty_label.isVisible() is False  # window has not been shown yet
+    window.show()
+    app.processEvents()
+    assert window.empty_label.isVisible()
+    assert not window.table.isVisible()
     window.close()
