@@ -20,6 +20,6 @@ Missing cost batches leave net profit unavailable. Imported data is labelled as 
 
 ## Build
 
-The Windows workflow builds `AlooSeller.exe` as one file, runs its smoke mode, and uploads the executable and SHA-256 checksum. For a local service smoke check: `python -m aloo_seller --smoke /tmp/aloo-smoke`.
+The Windows workflow builds `AlooSeller.exe` as one file, runs its smoke mode, and uploads the executable and SHA-256 checksum as the `AlooSeller-windows-x64` artifact. For a local service smoke check: `python -m aloo_seller --smoke /tmp/aloo-smoke`.
 
 UI direction uses [unslop](https://github.com/heydamir/unslop), by Damir Sokolovsky, CC BY 4.0.
