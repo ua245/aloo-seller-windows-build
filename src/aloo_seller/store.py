@@ -57,11 +57,17 @@ class Store:
                     keywords TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (profile_id, name)
                 );
+                CREATE TABLE IF NOT EXISTS research_leads (
+                    profile_id TEXT NOT NULL REFERENCES profiles(id), query TEXT NOT NULL,
+                    url TEXT NOT NULL, title TEXT NOT NULL, snippet TEXT NOT NULL,
+                    source TEXT NOT NULL, observed_at TEXT NOT NULL,
+                    PRIMARY KEY (profile_id, query, url)
+                );
             """)
             if db.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
-                db.execute("INSERT INTO schema_version VALUES (3)")
+                db.execute("INSERT INTO schema_version VALUES (4)")
             else:
-                db.execute("UPDATE schema_version SET version = 3 WHERE version < 3")
+                db.execute("UPDATE schema_version SET version = 4 WHERE version < 4")
 
     def _connect(self):
         db = sqlite3.connect(self.path)
@@ -167,3 +173,15 @@ class Store:
         with self._connect() as db:
             row = db.execute("SELECT keywords FROM keyword_lists WHERE profile_id=? AND name=?", (profile_id, name)).fetchone()
         return json.loads(row[0]) if row else None
+
+    def save_research_leads(self, profile_id: str, leads: list) -> None:
+        with self._connect() as db:
+            for lead in leads:
+                db.execute("""INSERT INTO research_leads VALUES (?,?,?,?,?,?,?)
+                           ON CONFLICT(profile_id,query,url) DO UPDATE SET title=excluded.title,
+                           snippet=excluded.snippet, observed_at=excluded.observed_at""",
+                           (profile_id, lead.query, lead.url, lead.title, lead.snippet,
+                            lead.source, lead.observed_at.isoformat()))
+
+    def list_research_leads(self, profile_id: str) -> list[dict]:
+        return self._list("research_leads", profile_id)
