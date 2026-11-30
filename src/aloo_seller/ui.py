@@ -4,14 +4,19 @@ from decimal import Decimal
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
-    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget,
+    QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QMainWindow, QMessageBox, QPushButton, QStackedWidget, QTableWidget,
+    QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from .amazon import AmazonClient
 from .finance import calculate_profit
 from .imports import import_csv
+from .keywords import analyze_coverage
 from .store import Store
+from .tavily import TavilyResearch
+from .vault import CredentialVault
+import httpx
 
 
 STYLE = """
@@ -29,6 +34,7 @@ QPushButton:focus { border: 2px solid #A74E12; }
 QPushButton#primary { background: #A74E12; color: #FFFFFF; border-color: #A74E12; font-weight: 600; }
 QPushButton#primary:hover { background: #8C3F0D; }
 QComboBox { background: #FFFFFF; border: 1px solid #D9D7D0; border-radius: 8px; padding: 7px 10px; }
+QLineEdit, QTextEdit { background: #FFFFFF; border: 1px solid #D9D7D0; border-radius: 8px; padding: 8px; selection-background-color: #EAD7C7; }
 QTableWidget { background: #FFFFFF; gridline-color: #EAE8E3; border: 1px solid #E4E2DC; border-radius: 8px; selection-background-color: #EEE5DC; selection-color: #282B29; }
 QHeaderView::section { background: #F2F1ED; color: #5C625F; padding: 8px; border: none; border-bottom: 1px solid #E4E2DC; }
 """
@@ -48,6 +54,26 @@ class _ImportJob(QRunnable):
     def run(self):
         try:
             self.signals.finished.emit(import_csv(self.store, self.profile_id, self.kind, self.path))
+        except Exception as exc:
+            self.signals.failed.emit(str(exc))
+
+
+class _ResearchJob(QRunnable):
+    def __init__(self, provider: str, profile, credentials: dict, query: str):
+        super().__init__()
+        self.provider, self.profile, self.credentials, self.query = provider, profile, credentials, query
+        self.signals = _ImportSignals()
+
+    def run(self):
+        try:
+            with httpx.Client() as client:
+                if self.provider == "web":
+                    result = TavilyResearch(client, self.credentials["tavily_api_key"]).search(self.query)
+                else:
+                    adapter = AmazonClient(client, self.credentials["lwa_client_id"],
+                                           self.credentials["lwa_client_secret"], self.credentials["lwa_refresh_token"])
+                    result = adapter.search_catalog(self.profile, self.query)
+            self.signals.finished.emit(result)
         except Exception as exc:
             self.signals.failed.emit(str(exc))
 
@@ -72,9 +98,10 @@ def _metric(label: str, value: str, detail: str) -> QFrame:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, vault=None):
         super().__init__()
         self.store = store
+        self.vault = vault if vault is not None else CredentialVault()
         self.setWindowTitle("Aloo Seller")
         self.resize(1240, 780)
         self.setStyleSheet(STYLE)
@@ -105,19 +132,29 @@ class MainWindow(QMainWindow):
         nav.addWidget(self.profile)
         nav.addSpacing(24)
         nav.addWidget(QLabel("Workspace"))
-        overview = QPushButton("Overview")
-        overview.setEnabled(False)
-        nav.addWidget(overview)
+        self.overview_nav = QPushButton("Overview")
+        nav.addWidget(self.overview_nav)
+        self.research_nav = QPushButton("Research")
+        nav.addWidget(self.research_nav)
+        self.keywords_nav = QPushButton("Keywords")
+        nav.addWidget(self.keywords_nav)
+        self.listings_nav = QPushButton("Listings")
+        nav.addWidget(self.listings_nav)
         self.import_button = QPushButton("Import CSV")
         self.import_button.setObjectName("import_button")
         self.import_button.clicked.connect(self.import_file)
         nav.addWidget(self.import_button)
         nav.addStretch()
+        self.settings_nav = QPushButton("Settings")
+        nav.addWidget(self.settings_nav)
         nav.addWidget(QLabel("Local data stays on this PC"))
         shell.addWidget(sidebar)
 
+        self.stack = QStackedWidget()
+        shell.addWidget(self.stack, 1)
         content = QWidget()
         content.setObjectName("content")
+        self.stack.addWidget(content)
         body = QVBoxLayout(content)
         body.setContentsMargins(32, 28, 32, 28)
         body.setSpacing(20)
@@ -153,8 +190,210 @@ class MainWindow(QMainWindow):
         self.status = QLabel("Import orders, costs and expenses to calculate profit")
         self.status.setObjectName("subtle")
         body.addWidget(self.status)
-        shell.addWidget(content, 1)
+        self._build_research_page()
+        self._build_keywords_page()
+        self._build_listings_page()
+        self._build_settings_page()
+        self.overview_nav.clicked.connect(lambda: self.stack.setCurrentIndex(0))
+        self.research_nav.clicked.connect(lambda: self.stack.setCurrentIndex(1))
+        self.keywords_nav.clicked.connect(lambda: self.stack.setCurrentIndex(2))
+        self.listings_nav.clicked.connect(lambda: self.stack.setCurrentIndex(3))
+        self.settings_nav.clicked.connect(lambda: self.stack.setCurrentIndex(4))
         self.refresh()
+
+    def _new_page(self, title: str) -> tuple[QWidget, QVBoxLayout]:
+        page = QWidget()
+        page.setObjectName("content")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(32, 28, 32, 28)
+        layout.setSpacing(16)
+        heading = QLabel(title)
+        heading.setObjectName("page_title")
+        layout.addWidget(heading)
+        self.stack.addWidget(page)
+        return page, layout
+
+    def _build_research_page(self):
+        _, layout = self._new_page("Product research")
+        subtitle = QLabel("Amazon catalog facts and sourced web leads. Sales estimates need a licensed dataset")
+        subtitle.setObjectName("subtle")
+        layout.addWidget(subtitle)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.research_query = QLineEdit()
+        self.research_query.setPlaceholderText("Product or supplier query")
+        row.addWidget(self.research_query, 1)
+        self.amazon_search_button = QPushButton("Search Amazon catalog")
+        self.amazon_search_button.clicked.connect(lambda: self._start_research("amazon"))
+        row.addWidget(self.amazon_search_button)
+        self.web_search_button = QPushButton("Search web")
+        self.web_search_button.clicked.connect(lambda: self._start_research("web"))
+        row.addWidget(self.web_search_button)
+        layout.addLayout(row)
+        self.research_status = QLabel("Choose a source and enter a query")
+        self.research_status.setObjectName("subtle")
+        layout.addWidget(self.research_status)
+        self.research_table = QTableWidget(0, 3)
+        self.research_table.setHorizontalHeaderLabels(["Source", "Product or page", "ASIN or URL"])
+        self.research_table.horizontalHeader().setStretchLastSection(True)
+        self.research_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.research_table, 1)
+
+    def _build_keywords_page(self):
+        _, layout = self._new_page("Keyword coverage")
+        subtitle = QLabel("Compare phrases with the current listing draft. Edit listing text under Listings")
+        subtitle.setObjectName("subtle")
+        layout.addWidget(subtitle)
+        layout.addWidget(QLabel("Target phrases, one per line"))
+        self.keyword_input = QTextEdit()
+        self.keyword_input.setPlaceholderText("travel mug\ncoffee tumbler")
+        self.keyword_input.setFixedHeight(136)
+        layout.addWidget(self.keyword_input)
+        self.analyze_button = QPushButton("Analyze coverage")
+        self.analyze_button.clicked.connect(self.analyze_keywords)
+        layout.addWidget(self.analyze_button)
+        self.coverage_result = QTextEdit()
+        self.coverage_result.setReadOnly(True)
+        self.coverage_result.setPlaceholderText("Coverage will appear here")
+        layout.addWidget(self.coverage_result, 1)
+
+    def _build_listings_page(self):
+        _, layout = self._new_page("Listing drafts")
+        subtitle = QLabel("Local drafts with revision history. No content is published to Amazon from this screen")
+        subtitle.setObjectName("subtle")
+        layout.addWidget(subtitle)
+        layout.addWidget(QLabel("Seller SKU"))
+        self.listing_sku = QLineEdit()
+        layout.addWidget(self.listing_sku)
+        layout.addWidget(QLabel("Title"))
+        self.listing_title = QLineEdit()
+        layout.addWidget(self.listing_title)
+        layout.addWidget(QLabel("Bullets, one per line"))
+        self.listing_bullets = QTextEdit()
+        self.listing_bullets.setFixedHeight(120)
+        layout.addWidget(self.listing_bullets)
+        layout.addWidget(QLabel("Description"))
+        self.listing_description = QTextEdit()
+        self.listing_description.setFixedHeight(120)
+        layout.addWidget(self.listing_description)
+        layout.addWidget(QLabel("Backend search terms"))
+        self.listing_backend = QLineEdit()
+        layout.addWidget(self.listing_backend)
+        self.save_draft_button = QPushButton("Save draft")
+        self.save_draft_button.clicked.connect(self.save_draft)
+        layout.addWidget(self.save_draft_button)
+        self.draft_status = QLabel("No draft saved in this session")
+        self.draft_status.setObjectName("subtle")
+        layout.addWidget(self.draft_status)
+        layout.addStretch()
+
+    def _build_settings_page(self):
+        _, layout = self._new_page("Connections")
+        subtitle = QLabel("Credentials are stored in Windows Credential Locker for the selected marketplace")
+        subtitle.setObjectName("subtle")
+        layout.addWidget(subtitle)
+        self._credential_inputs = {}
+        fields = (
+            ("Amazon LWA client ID", "lwa_client_id", False),
+            ("Amazon LWA client secret", "lwa_client_secret", True),
+            ("Amazon refresh token", "lwa_refresh_token", True),
+            ("Seller ID", "seller_id", False),
+            ("Tavily API key", "tavily_api_key", True),
+        )
+        for label, field, secret in fields:
+            layout.addWidget(QLabel(label))
+            control = QLineEdit()
+            control.setPlaceholderText("Leave blank to keep saved value")
+            if secret:
+                control.setEchoMode(QLineEdit.EchoMode.Password)
+            self._credential_inputs[field] = control
+            layout.addWidget(control)
+        self.tavily_key = self._credential_inputs["tavily_api_key"]
+        self.save_credentials_button = QPushButton("Save credentials")
+        self.save_credentials_button.clicked.connect(self.save_credentials)
+        layout.addWidget(self.save_credentials_button)
+        self.connection_status = QLabel("No credential values are displayed after saving")
+        self.connection_status.setObjectName("subtle")
+        layout.addWidget(self.connection_status)
+        layout.addStretch()
+
+    def analyze_keywords(self):
+        phrases = self.keyword_input.toPlainText().splitlines()
+        if not any(item.strip() for item in phrases):
+            self.coverage_result.setPlainText("Enter at least one target phrase")
+            return
+        report = analyze_coverage(self.listing_title.text(), self.listing_bullets.toPlainText().splitlines(),
+                                  self.listing_description.toPlainText(), self.listing_backend.text(), phrases)
+        self.coverage_result.setPlainText("\n".join(
+            f"{phrase}: {', '.join(places) if places else 'missing'}" for phrase, places in report.hits.items()))
+
+    def save_draft(self):
+        sku = self.listing_sku.text().strip()
+        title = self.listing_title.text().strip()
+        if not sku or not title:
+            self.draft_status.setText("Seller SKU and title are required")
+            return
+        revision = self.store.save_listing_draft(
+            self.profile.currentData(), sku, title,
+            [text.strip() for text in self.listing_bullets.toPlainText().splitlines() if text.strip()],
+            self.listing_description.toPlainText(), self.listing_backend.text())
+        self.draft_status.setText(f"Saved revision {revision} for {sku}")
+
+    def save_credentials(self):
+        profile_id = self.profile.currentData()
+        saved = []
+        try:
+            for field, control in self._credential_inputs.items():
+                value = control.text().strip()
+                if value:
+                    self.vault.set(profile_id, field, value)
+                    control.clear()
+                    saved.append(field.replace("_", " "))
+        except Exception as exc:
+            self.connection_status.setText(f"Credential store unavailable: {exc.__class__.__name__}")
+            return
+        self.connection_status.setText("Saved: " + ", ".join(saved) if saved else "No new credentials entered")
+
+    def _start_research(self, provider: str):
+        query = self.research_query.text().strip()
+        if not query:
+            self.research_status.setText("Enter a product or supplier query")
+            return
+        profile_id = self.profile.currentData()
+        required = ("tavily_api_key",) if provider == "web" else (
+            "lwa_client_id", "lwa_client_secret", "lwa_refresh_token")
+        try:
+            credentials = {field: self.vault.get(profile_id, field) for field in required}
+        except Exception:
+            self.research_status.setText("Credential store unavailable")
+            return
+        if any(not value for value in credentials.values()):
+            missing = "Tavily key" if provider == "web" else "Amazon LWA credentials"
+            self.research_status.setText(f"{missing} missing. Add it in Settings")
+            return
+        profile = next(item for item in self.store.list_profiles() if item.id == profile_id)
+        job = _ResearchJob(provider, profile, credentials, query)
+        self._jobs.append(job)
+        self.research_status.setText("Searching…")
+        job.signals.finished.connect(lambda result: self._research_finished(job, result))
+        job.signals.failed.connect(lambda error: self._research_failed(job, error))
+        self.pool.start(job)
+
+    def _research_finished(self, job: _ResearchJob, result):
+        self._jobs.remove(job)
+        if job.provider == "web":
+            self.store.save_research_leads(job.profile.id, result)
+        self.research_table.setRowCount(len(result))
+        for index, item in enumerate(result):
+            values = (["Tavily web", item.title, item.url] if job.provider == "web" else
+                      ["Amazon catalog", item.title, item.asin])
+            for column, value in enumerate(values):
+                self.research_table.setItem(index, column, QTableWidgetItem(value))
+        self.research_status.setText(f"{len(result)} results · Source: {'Tavily web' if job.provider == 'web' else 'Amazon catalog'}")
+
+    def _research_failed(self, job: _ResearchJob, error: str):
+        self._jobs.remove(job)
+        self.research_status.setText(error)
 
     def _money(self, amount: int | None) -> str:
         if amount is None:
@@ -197,7 +436,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Import seller data", "", "CSV files (*.csv)")
         if not path:
             return
-        kind, ok = __import__("PySide6.QtWidgets", fromlist=["QInputDialog"]).QInputDialog.getItem(
+        kind, ok = QInputDialog.getItem(
             self, "Import type", "Data in this file", ["orders", "costs", "expenses"], 0, False)
         if not ok:
             return

@@ -1,0 +1,51 @@
+from PySide6.QtWidgets import QApplication
+
+from aloo_seller.models import MarketplaceProfile
+from aloo_seller.store import Store
+from aloo_seller.ui import MainWindow
+
+
+class FakeVault:
+    def __init__(self):
+        self.values = {}
+
+    def get(self, profile, field):
+        return self.values.get((profile, field))
+
+    def set(self, profile, field, value):
+        self.values[(profile, field)] = value
+
+
+def test_research_and_listing_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    store = Store(tmp_path / "data.db")
+    store.add_profile(MarketplaceProfile(id="uk", marketplace_id="A1F83G8C2ARO7P", currency="GBP", name="UK"))
+    vault = FakeVault()
+    window = MainWindow(store, vault=vault)
+    window.show()
+
+    window.research_nav.click()
+    assert window.stack.currentIndex() == 1
+    window.research_query.setText("travel mugs")
+    window.web_search_button.click()
+    assert "Tavily key" in window.research_status.text()
+
+    window.keywords_nav.click()
+    window.keyword_input.setPlainText("travel mug\ncoffee tumbler")
+    window.listing_title.setText("Travel mug")
+    window.analyze_button.click()
+    assert "travel mug: title" in window.coverage_result.toPlainText()
+    assert "coffee tumbler: missing" in window.coverage_result.toPlainText()
+
+    window.listings_nav.click()
+    window.listing_sku.setText("MUG")
+    window.listing_title.setText("Travel mug")
+    window.save_draft_button.click()
+    assert store.get_listing_draft("uk", "MUG")["title"] == "Travel mug"
+
+    window.settings_nav.click()
+    window.tavily_key.setText("tvly-local")
+    window.save_credentials_button.click()
+    assert vault.get("uk", "tavily_api_key") == "tvly-local"
+    window.close()
