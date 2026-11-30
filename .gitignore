@@ -1,0 +1,9 @@
+.worktrees/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.spec
+*.db
+.venv/
