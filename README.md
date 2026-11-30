@@ -26,6 +26,8 @@ Missing cost batches leave net profit unavailable. Imported data is labelled as 
 
 **Alerts** stores listing changes with source and reference. Resolve an alert with a note while preserving its evidence. The backend can identify inventory discrepancy leads from lost/found events with complete references; these are candidates for human review, not reimbursement claims. Automatic SP-API inventory sync, listing monitoring and reimbursement submission are not wired up in this build.
 
+**Export CSV** writes selected marketplace records with currency and source fields. Ad decision and repricing functions are present as backend proposal logic; they require sourced ad and offer observations before they can make useful account-specific recommendations. They do not apply bids or prices to Amazon.
+
 ## Connections and research
 
 Open **Settings** and enter the LWA client ID, client secret, refresh token, and Tavily API key for each marketplace profile. Values go to the operating system keyring; on Windows that is Credential Locker. The app does not show the saved values again. An approved SP-API application and the required Catalog Items role are needed for live Amazon search. The Amazon API is queried in the region matching the selected marketplace.

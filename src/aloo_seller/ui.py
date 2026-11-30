@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from .amazon import AmazonClient
 from .finance import calculate_profit
+from .exports import export_table
 from .imports import import_csv
 from .inventory import forecast_stock
 from .keywords import analyze_coverage
@@ -149,6 +150,9 @@ class MainWindow(QMainWindow):
         self.import_button.setObjectName("import_button")
         self.import_button.clicked.connect(self.import_file)
         nav.addWidget(self.import_button)
+        self.export_button = QPushButton("Export CSV")
+        self.export_button.clicked.connect(self.export_file)
+        nav.addWidget(self.export_button)
         nav.addStretch()
         self.settings_nav = QPushButton("Settings")
         nav.addWidget(self.settings_nav)
@@ -630,6 +634,21 @@ class MainWindow(QMainWindow):
         job.signals.finished.connect(lambda result: self._import_finished(job, result))
         job.signals.failed.connect(lambda error: self._import_failed(job, error))
         self.pool.start(job)
+
+    def export_file(self):
+        kind, ok = QInputDialog.getItem(self, "Export type", "Marketplace records",
+            ["orders", "costs", "expenses", "stock", "purchase_orders", "alerts", "research"], 0, False)
+        if not ok:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export seller data", f"aloo-{self.profile.currentData()}-{kind}.csv", "CSV files (*.csv)")
+        if not path:
+            return
+        try:
+            count = export_table(self.store, self.profile.currentData(), kind, path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
+            return
+        self.status.setText(f"Exported {count} {kind} rows")
 
     def _import_finished(self, job: _ImportJob, result):
         self._jobs.remove(job)
