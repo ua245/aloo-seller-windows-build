@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from .amazon import AmazonClient
 from .finance import calculate_profit
 from .imports import import_csv
+from .inventory import forecast_stock
 from .keywords import analyze_coverage
 from .store import Store
 from .tavily import TavilyResearch
@@ -140,6 +141,10 @@ class MainWindow(QMainWindow):
         nav.addWidget(self.keywords_nav)
         self.listings_nav = QPushButton("Listings")
         nav.addWidget(self.listings_nav)
+        self.inventory_nav = QPushButton("Inventory")
+        nav.addWidget(self.inventory_nav)
+        self.alerts_nav = QPushButton("Alerts")
+        nav.addWidget(self.alerts_nav)
         self.import_button = QPushButton("Import CSV")
         self.import_button.setObjectName("import_button")
         self.import_button.clicked.connect(self.import_file)
@@ -194,11 +199,15 @@ class MainWindow(QMainWindow):
         self._build_keywords_page()
         self._build_listings_page()
         self._build_settings_page()
+        self._build_inventory_page()
+        self._build_alerts_page()
         self.overview_nav.clicked.connect(lambda: self.stack.setCurrentIndex(0))
         self.research_nav.clicked.connect(lambda: self.stack.setCurrentIndex(1))
         self.keywords_nav.clicked.connect(lambda: self.stack.setCurrentIndex(2))
         self.listings_nav.clicked.connect(lambda: self.stack.setCurrentIndex(3))
         self.settings_nav.clicked.connect(lambda: self.stack.setCurrentIndex(4))
+        self.inventory_nav.clicked.connect(lambda: (self._refresh_inventory(), self.stack.setCurrentIndex(5)))
+        self.alerts_nav.clicked.connect(lambda: (self._refresh_alerts(), self.stack.setCurrentIndex(6)))
         self.refresh()
 
     def _new_page(self, title: str) -> tuple[QWidget, QVBoxLayout]:
@@ -317,6 +326,178 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.connection_status)
         layout.addStretch()
 
+    def _build_inventory_page(self):
+        _, layout = self._new_page("Inventory")
+        note = QLabel("Imported stock by marketplace. Forecast uses your daily units and lead time")
+        note.setObjectName("subtle")
+        layout.addWidget(note)
+        self.inventory_table = QTableWidget(0, 6)
+        self.inventory_table.setHorizontalHeaderLabels(["Observed", "SKU", "Fulfillable", "Inbound", "Reserved", "Unfulfillable"])
+        self.inventory_table.horizontalHeader().setStretchLastSection(True)
+        self.inventory_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.inventory_table, 1)
+        row = QHBoxLayout()
+        self.inventory_sku = QLineEdit()
+        self.inventory_sku.setPlaceholderText("Seller SKU")
+        row.addWidget(self.inventory_sku)
+        self.inventory_velocity = QLineEdit()
+        self.inventory_velocity.setPlaceholderText("Daily units")
+        row.addWidget(self.inventory_velocity)
+        self.inventory_lead = QLineEdit()
+        self.inventory_lead.setPlaceholderText("Lead days")
+        row.addWidget(self.inventory_lead)
+        self.inventory_safety = QLineEdit()
+        self.inventory_safety.setPlaceholderText("Safety days")
+        row.addWidget(self.inventory_safety)
+        self.calculate_forecast = QPushButton("Calculate")
+        self.calculate_forecast.clicked.connect(self._calculate_inventory)
+        row.addWidget(self.calculate_forecast)
+        layout.addLayout(row)
+        self.inventory_status = QLabel("No stock snapshot for this marketplace")
+        self.inventory_status.setObjectName("subtle")
+        layout.addWidget(self.inventory_status)
+        layout.addWidget(QLabel("Purchase orders"))
+        self.purchase_table = QTableWidget(0, 6)
+        self.purchase_table.setHorizontalHeaderLabels(["Ordered", "SKU", "Units", "Received", "Unit cost", "Status"])
+        self.purchase_table.horizontalHeader().setStretchLastSection(True)
+        self.purchase_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.purchase_table, 1)
+        purchase_actions = QHBoxLayout()
+        create = QPushButton("New purchase order")
+        create.clicked.connect(self._create_purchase_order)
+        purchase_actions.addWidget(create)
+        receive = QPushButton("Receive selected order")
+        receive.clicked.connect(self._receive_purchase_order)
+        purchase_actions.addWidget(receive)
+        purchase_actions.addStretch()
+        layout.addLayout(purchase_actions)
+
+    def _build_alerts_page(self):
+        _, layout = self._new_page("Listing alerts")
+        note = QLabel("Review source evidence before resolving an alert")
+        note.setObjectName("subtle")
+        layout.addWidget(note)
+        self.alerts_table = QTableWidget(0, 6)
+        self.alerts_table.setHorizontalHeaderLabels(["Date", "SKU", "Field", "Change", "Source", "Status"])
+        self.alerts_table.horizontalHeader().setStretchLastSection(True)
+        self.alerts_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.alerts_table, 1)
+        self.alert_note = QLineEdit()
+        self.alert_note.setPlaceholderText("Resolution note")
+        layout.addWidget(self.alert_note)
+        self.resolve_alert_button = QPushButton("Resolve selected alert")
+        self.resolve_alert_button.clicked.connect(self._resolve_alert)
+        layout.addWidget(self.resolve_alert_button)
+        self.alert_status = QLabel("No alerts for this marketplace")
+        self.alert_status.setObjectName("subtle")
+        layout.addWidget(self.alert_status)
+
+    def _refresh_inventory(self):
+        snapshots = self.store.list_stock_snapshots(self.profile.currentData())
+        self.inventory_table.setRowCount(len(snapshots))
+        for index, row in enumerate(snapshots):
+            values = [row[key] for key in ("observed_at", "sku", "fulfillable", "inbound", "reserved", "unfulfillable")]
+            for column, value in enumerate(values):
+                self.inventory_table.setItem(index, column, QTableWidgetItem(str(value)))
+        if not snapshots:
+            self.inventory_status.setText("No stock snapshot for this marketplace")
+        self._visible_purchase_orders = self.store.list_purchase_orders(self.profile.currentData())
+        self.purchase_table.setRowCount(len(self._visible_purchase_orders))
+        for index, row in enumerate(self._visible_purchase_orders):
+            values = [row["ordered_at"], row["sku"], str(row["quantity"]),
+                      str(row["received_quantity"]), self._money(row["unit_cost"]), row["status"]]
+            for column, value in enumerate(values):
+                self.purchase_table.setItem(index, column, QTableWidgetItem(value))
+
+    def _create_purchase_order(self):
+        sku, ok = QInputDialog.getText(self, "Purchase order", "Seller SKU")
+        if not ok or not sku.strip():
+            return
+        quantity, ok = QInputDialog.getInt(self, "Purchase order", "Quantity", 1, 1)
+        if not ok:
+            return
+        cost, ok = QInputDialog.getDouble(self, "Purchase order", "Unit cost in marketplace currency", 0, 0, 1000000, 2)
+        if not ok:
+            return
+        expected, ok = QInputDialog.getText(self, "Purchase order", "Expected date (YYYY-MM-DD)", text=date.today().isoformat())
+        if not ok:
+            return
+        try:
+            self.store.create_purchase_order(self.profile.currentData(), sku, quantity,
+                int((Decimal(str(cost)) * 100).to_integral_value()), date.today(), date.fromisoformat(expected))
+        except ValueError as exc:
+            self.inventory_status.setText(f"Purchase order: {exc}")
+            return
+        self._refresh_inventory()
+        self.inventory_status.setText(f"Purchase order created for {sku.strip()}")
+
+    def _receive_purchase_order(self):
+        row = self.purchase_table.currentRow()
+        if row < 0 or row >= len(self._visible_purchase_orders):
+            self.inventory_status.setText("Select a purchase order")
+            return
+        order = self._visible_purchase_orders[row]
+        remaining = order["quantity"] - order["received_quantity"]
+        if remaining == 0:
+            self.inventory_status.setText("This purchase order is fully received")
+            return
+        quantity, ok = QInputDialog.getInt(self, "Receive stock", "Units received", remaining, 1, remaining)
+        if not ok:
+            return
+        try:
+            self.store.receive_purchase_order(order["id"], date.today(), quantity)
+        except ValueError as exc:
+            self.inventory_status.setText(f"Receipt: {exc}")
+            return
+        self._refresh_inventory()
+        self.inventory_status.setText(f"Received {quantity} units of {order['sku']} · COGS batch created")
+
+    def _calculate_inventory(self):
+        sku = self.inventory_sku.text().strip()
+        snapshots = [row for row in self.store.list_stock_snapshots(self.profile.currentData()) if row["sku"] == sku]
+        if not snapshots:
+            self.inventory_status.setText("No stock snapshot for this SKU")
+            return
+        latest = max(snapshots, key=lambda row: (row["observed_at"], row["id"]))
+        try:
+            forecast = forecast_stock(latest["fulfillable"], latest["inbound"],
+                Decimal(self.inventory_velocity.text()), int(self.inventory_lead.text()),
+                int(self.inventory_safety.text()), date.fromisoformat(latest["observed_at"]))
+        except (ValueError, ArithmeticError) as exc:
+            self.inventory_status.setText(f"Check forecast inputs: {exc}")
+            return
+        if forecast.status == "unknown":
+            self.inventory_status.setText("Daily sales velocity is required")
+        else:
+            self.inventory_status.setText(
+                f"{forecast.status.capitalize()} · {forecast.days_of_cover:.1f} days of cover · "
+                f"Reorder {forecast.reorder_units} · Stock at replenishment {forecast.projected_at_replenishment}")
+
+    def _refresh_alerts(self):
+        self._visible_alerts = self.store.list_alerts(self.profile.currentData())
+        self.alerts_table.setRowCount(len(self._visible_alerts))
+        for index, row in enumerate(self._visible_alerts):
+            values = [row["occurred_at"], row["sku"], row["field"],
+                      f"{row['old_value']} → {row['new_value']}", row["source"], row["status"]]
+            for column, value in enumerate(values):
+                self.alerts_table.setItem(index, column, QTableWidgetItem(value))
+        self.alert_status.setText(f"{len(self._visible_alerts)} alerts · Select a row to review") if self._visible_alerts else self.alert_status.setText("No alerts for this marketplace")
+
+    def _resolve_alert(self):
+        row = self.alerts_table.currentRow()
+        if row < 0 and len(self._visible_alerts) == 1:
+            row = 0
+        if row < 0 or row >= len(self._visible_alerts):
+            self.alert_status.setText("Select an alert")
+            return
+        try:
+            self.store.resolve_alert(self._visible_alerts[row]["id"], self.alert_note.text())
+        except ValueError as exc:
+            self.alert_status.setText(str(exc))
+            return
+        self.alert_note.clear()
+        self._refresh_alerts()
+
     def analyze_keywords(self):
         phrases = self.keyword_input.toPlainText().splitlines()
         if not any(item.strip() for item in phrases):
@@ -431,13 +612,15 @@ class MainWindow(QMainWindow):
                     cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(index, column, cell)
         self.period_label.setText(today.strftime("%B %Y"))
+        self._refresh_inventory()
+        self._refresh_alerts()
 
     def import_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Import seller data", "", "CSV files (*.csv)")
         if not path:
             return
         kind, ok = QInputDialog.getItem(
-            self, "Import type", "Data in this file", ["orders", "costs", "expenses"], 0, False)
+            self, "Import type", "Data in this file", ["orders", "costs", "expenses", "stock"], 0, False)
         if not ok:
             return
         self.import_button.setEnabled(False)

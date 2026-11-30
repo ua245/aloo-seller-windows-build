@@ -1,10 +1,10 @@
 # Aloo Seller
 
-A Windows desktop app for Amazon seller records. The current build imports orders, COGS batches and expenses, calculates FIFO profit, saves listing drafts, checks keyword coverage, and searches Amazon's catalog and Tavily web sources after local credential setup. It is an early slice of the [approved suite design](docs/superpowers/specs/2026-11-30-aloo-seller-design.md).
+A Windows desktop app for Amazon seller records. The current build imports orders, COGS batches, expenses and stock snapshots; calculates FIFO profit and stock forecasts; tracks purchase orders and listing alerts; saves listing drafts; checks keyword coverage; and searches Amazon's catalog and Tavily web sources after local credential setup. It is an early slice of the [approved suite design](docs/superpowers/specs/2026-11-30-aloo-seller-design.md).
 
 ## Run locally
 
-Use Python 3.12 and install `.[dev]`, then run `python -m aloo_seller`. The app creates its SQLite database in the user's application-data folder. The UK and US profiles are separate. No live Amazon connection is in this slice.
+Use Python 3.12 and install `.[dev]`, then run `python -m aloo_seller`. The app creates its SQLite database in the user's application-data folder. The UK and US profiles are separate. Live catalog search requires the approved SP-API credentials and roles described below; the live connection has not been verified against a seller account yet.
 
 ## CSV imports
 
@@ -16,7 +16,15 @@ Costs: `sku,received_at,quantity,unit_cost`
 
 Expenses: `expense_id,incurred_at,amount,category,sku` (SKU can be blank)
 
+Stock: `sku,observed_at,fulfillable,inbound,reserved,unfulfillable` (units are whole, nonnegative numbers)
+
 Missing cost batches leave net profit unavailable. Imported data is labelled as local data rather than Amazon-verified data.
+
+## Inventory and alerts
+
+**Inventory** shows stock observations for the selected marketplace. Enter SKU, daily units, lead days and safety days to calculate cover and a reorder quantity. The result is marked stale when its source snapshot is more than seven days old. No forecast appears without a usable sales velocity. Purchase orders support partial receipts; each receipt creates a cost batch for FIFO accounting.
+
+**Alerts** stores listing changes with source and reference. Resolve an alert with a note while preserving its evidence. The backend can identify inventory discrepancy leads from lost/found events with complete references; these are candidates for human review, not reimbursement claims. Automatic SP-API inventory sync, listing monitoring and reimbursement submission are not wired up in this build.
 
 ## Connections and research
 

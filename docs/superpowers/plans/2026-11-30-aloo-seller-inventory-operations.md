@@ -25,8 +25,8 @@
 
 **Interfaces:** `forecast_stock(available: int, inbound: int, daily_units: Decimal, lead_days: int, safety_days: int) -> StockForecast`. Return days of cover, projected stock at replenishment, reorder units, and an explicit `unknown` status when velocity is absent or stale.
 
-- [ ] Write tests for positive stock, zero velocity, inbound units, lead time and safety stock; import idempotence and UK/US separation. Run and see failures.
-- [ ] Implement integer/Decimal calculation, validation, snapshot storage and import. Run focused/full tests. Commit.
+- [x] Write tests for positive stock, zero velocity, inbound units, lead time and safety stock; import idempotence and UK/US separation. Run and see failures.
+- [x] Implement integer/Decimal calculation, validation, snapshot storage and import. Run focused/full tests. Commit.
 
 ### Task 2: Purchase orders and COGS receipts
 
@@ -34,8 +34,8 @@
 
 **Interfaces:** `Store.create_purchase_order(profile_id, sku, quantity, unit_cost, ordered_at, expected_at) -> id`; `Store.receive_purchase_order(id, received_at, quantity) -> batch_id`; receipts create FIFO COGS batches. Reject over-receipt and cross-profile references.
 
-- [ ] Write tests for partial receipt, over-receipt rejection and resulting FIFO cost. Run and see failures.
-- [ ] Implement transactional purchase-order lifecycle and allocation trace. Run focused/full tests. Commit.
+- [x] Write tests for partial receipt, over-receipt rejection and resulting FIFO cost. Run and see failures.
+- [x] Implement transactional purchase-order lifecycle and allocation trace. Run focused/full tests. Commit.
 
 ### Task 3: Alerts and reimbursement leads
 
@@ -43,8 +43,8 @@
 
 **Interfaces:** `detect_listing_changes(before: ListingSnapshot, after: ListingSnapshot) -> list[AlertEvent]` compares title, price, status and Buy Box fields. `identify_inventory_discrepancy(events: list[InventoryEvent]) -> list[ReimbursementCandidate]` emits only unresolved quantity differences with source evidence. `Store.resolve_alert(id, note)` retains the event and marks it resolved.
 
-- [ ] Write tests for price/status changes, unchanged snapshots, duplicate alert suppression, resolution, and incomplete reimbursement evidence. Run and see failures.
-- [ ] Implement pure rules and persisted events. Run focused/full tests. Commit.
+- [x] Write tests for price/status changes, unchanged snapshots, duplicate alert suppression, resolution, and incomplete reimbursement evidence. Run and see failures.
+- [x] Implement pure rules and persisted events. Run focused/full tests. Commit.
 
 ### Task 4: Native inventory and alert views
 
@@ -52,8 +52,8 @@
 
 **Interfaces:** Navigation adds Inventory and Alerts. Inventory lists stock snapshot, forecast inputs/results and purchase orders. Alerts lists source, event, time and resolution. Missing data is visible; no zero-valued fabricated forecast.
 
-- [ ] Write offscreen Qt tests for no-data state, forecast result from imported stock and a resolved alert. Run and see failures.
-- [ ] Implement views, inspect one screenshot under the unslop checklist, run full tests, and commit.
+- [x] Write offscreen Qt tests for no-data state, forecast result from imported stock and a resolved alert. Run and see failures.
+- [x] Implement views, inspect one screenshot under the unslop checklist, run full tests, and commit.
 
 ### Task 5: Windows verification
 
