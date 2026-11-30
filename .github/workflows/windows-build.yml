@@ -27,8 +27,8 @@ jobs:
         shell: pwsh
         run: |
           $smoke = Join-Path $env:RUNNER_TEMP 'aloo-smoke'
-          & .\dist\AlooSeller.exe --smoke $smoke
-          if ($LASTEXITCODE -ne 0) { throw "Executable smoke failed: $LASTEXITCODE" }
+          $process = Start-Process -FilePath .\dist\AlooSeller.exe -ArgumentList @('--smoke', $smoke) -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Executable smoke failed: $($process.ExitCode)" }
           if (-not (Test-Path (Join-Path $smoke 'aloo-seller.db'))) { throw 'Database missing after smoke' }
       - name: Write checksum
         shell: pwsh
