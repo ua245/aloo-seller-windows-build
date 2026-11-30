@@ -1,0 +1,1 @@
+"""Aloo Seller desktop application."""
