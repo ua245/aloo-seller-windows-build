@@ -22,11 +22,23 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
       - name: Build one-file executable
-        run: >
-          pyinstaller --noconfirm --clean --onefile --windowed --name AlooSeller
-          --paths src --collect-submodules aloo_seller
-          --collect-binaries PySide6 --collect-data PySide6
-          src/aloo_seller/launcher.py
+        shell: pwsh
+        run: |
+          $pyside = python -c "import PySide6, pathlib; print(pathlib.Path(PySide6.__file__).parent)"
+          $args = @(
+            '--noconfirm','--clean','--onefile','--windowed','--name','AlooSeller',
+            '--paths','src','--collect-submodules','aloo_seller',
+            '--collect-binaries','PySide6','--collect-data','PySide6'
+          )
+          Get-ChildItem -Path $pyside -Filter 'icu*.dll' -ErrorAction SilentlyContinue | ForEach-Object {
+            $args += '--add-binary'
+            $args += "$($_.FullName);PySide6"
+            Write-Host "Bundling $($_.Name)"
+          }
+          if (-not ($args -contains 'icuuc.dll' -or ($args | Where-Object { $_ -like '*icuuc.dll*' }))) {
+            Write-Warning 'icuuc.dll was not found beside PySide6; Wine Qt loads may fail'
+          }
+          pyinstaller @args src/aloo_seller/launcher.py
       - name: Smoke test executable
         shell: pwsh
         run: |
