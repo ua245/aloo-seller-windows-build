@@ -28,7 +28,7 @@ jobs:
           $args = @(
             '--noconfirm','--clean','--onefile','--windowed','--name','AlooSeller',
             '--paths','src','--collect-submodules','aloo_seller',
-            '--collect-binaries','PySide6','--collect-data','PySide6'
+            '--collect-binaries','PySide6'
           )
           $icu = @(Get-ChildItem -Path $pyside -Filter 'icu*.dll' -ErrorAction SilentlyContinue)
           if (-not $icu) {
@@ -67,7 +67,11 @@ jobs:
           if (-not (Test-Path (Join-Path $smoke 'aloo-seller.db'))) { throw 'Database missing after smoke' }
           $gui = Join-Path $env:RUNNER_TEMP 'aloo-gui-smoke'
           $env:QT_QPA_PLATFORM = 'offscreen'
-          $guiProcess = Start-Process -FilePath .\dist\AlooSeller.exe -ArgumentList @('--gui-smoke', $gui) -Wait -PassThru
+          $guiProcess = Start-Process -FilePath .\dist\AlooSeller.exe -ArgumentList @('--gui-smoke', $gui) -PassThru
+          if (-not $guiProcess.WaitForExit(180000)) {
+            Stop-Process -Id $guiProcess.Id -Force
+            throw 'GUI smoke timed out after 180 seconds'
+          }
           if ($guiProcess.ExitCode -ne 0) { throw "GUI smoke failed: $($guiProcess.ExitCode)" }
       - name: Write checksum
         shell: pwsh

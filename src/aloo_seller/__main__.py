@@ -43,6 +43,8 @@ def gui_smoke(directory: Path) -> int:
     window.show()
     app.processEvents()
     window.close()
+    app.processEvents()
+    app.quit()
     return 0
 
 
