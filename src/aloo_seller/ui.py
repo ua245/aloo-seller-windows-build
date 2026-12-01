@@ -4,9 +4,9 @@ from decimal import Decimal, InvalidOperation
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QMainWindow, QMessageBox, QPushButton, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
+    QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+    QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
+    QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from .ads import AdObservation, AdRule, recommend_bid, recommend_target
@@ -28,16 +28,22 @@ STYLE = """
 QMainWindow, QWidget#root, QWidget#content { background: #F7F6F3; color: #282B29; font-family: 'Segoe UI'; font-size: 13px; }
 QLabel { background: transparent; color: #282B29; font-family: 'Segoe UI'; font-size: 13px; }
 QFrame#sidebar { background: #EEEDE9; border-right: 1px solid #DEDCD6; }
+QScrollArea#sidebar_scroll { background: #EEEDE9; border: none; }
 QLabel#brand { font-size: 20px; font-weight: 600; }
 QLabel#page_title { font-size: 24px; font-weight: 600; }
 QLabel#metric_value { font-size: 28px; font-weight: 600; }
 QLabel#subtle { color: #68706C; }
-QFrame#card { background: #FFFFFF; border: 1px solid #E4E2DC; border-radius: 12px; }
+QFrame#card { background: #FFFFFF; border: 1px solid #E4E2DC; border-radius: 8px; }
 QPushButton { background: #FFFFFF; border: 1px solid #D9D7D0; border-radius: 8px; padding: 8px 12px; text-align: left; }
 QPushButton:hover { background: #F2F1ED; }
+QPushButton:disabled { color: #9AA19D; background: #F2F1ED; }
 QPushButton:focus { border: 2px solid #A74E12; }
+QPushButton#nav { border: 1px solid transparent; background: transparent; }
+QPushButton#nav:hover { background: #E4E2DC; border-color: #E4E2DC; }
+QPushButton#nav_active { background: #FFFFFF; border: 1px solid #D9D7D0; font-weight: 600; }
 QPushButton#primary { background: #A74E12; color: #FFFFFF; border-color: #A74E12; font-weight: 600; }
 QPushButton#primary:hover { background: #8C3F0D; }
+QPushButton#primary:disabled { background: #C9A48A; color: #FFFFFF; border-color: #C9A48A; }
 QComboBox { background: #FFFFFF; border: 1px solid #D9D7D0; border-radius: 8px; padding: 7px 10px; }
 QLineEdit, QTextEdit { background: #FFFFFF; border: 1px solid #D9D7D0; border-radius: 8px; padding: 8px; selection-background-color: #EAD7C7; }
 QTableWidget { background: #FFFFFF; gridline-color: #EAE8E3; border: 1px solid #E4E2DC; border-radius: 8px; selection-background-color: #EEE5DC; selection-color: #282B29; }
@@ -127,9 +133,12 @@ class MainWindow(QMainWindow):
         self.vault = vault if vault is not None else CredentialVault()
         self.setWindowTitle("Aloo Seller")
         self.resize(1240, 780)
+        self.setMinimumSize(960, 640)
         self.setStyleSheet(STYLE)
         self.pool = QThreadPool.globalInstance()
         self._jobs = []
+        self._nav_buttons: dict[int, QPushButton] = {}
+        self._busy = False
         root = QWidget()
         root.setObjectName("root")
         self.setCentralWidget(root)
@@ -142,34 +151,37 @@ class MainWindow(QMainWindow):
         sidebar.setFixedWidth(248)
         nav = QVBoxLayout(sidebar)
         nav.setContentsMargins(20, 28, 20, 20)
-        nav.setSpacing(12)
+        nav.setSpacing(8)
         brand = QLabel("Aloo Seller")
         brand.setObjectName("brand")
         nav.addWidget(brand)
-        nav.addSpacing(20)
+        tag = QLabel("Ledger · stockroom")
+        tag.setObjectName("subtle")
+        nav.addWidget(tag)
+        nav.addSpacing(16)
         nav.addWidget(QLabel("Marketplace"))
         self.profile = QComboBox()
         for item in store.list_profiles():
             self.profile.addItem(item.name, item.id)
         self.profile.currentIndexChanged.connect(self.refresh)
         nav.addWidget(self.profile)
-        nav.addSpacing(24)
+        nav.addSpacing(16)
         nav.addWidget(QLabel("Workspace"))
-        self.overview_nav = QPushButton("Overview")
+        self.overview_nav = self._nav_button("Overview", 0)
         nav.addWidget(self.overview_nav)
-        self.research_nav = QPushButton("Research")
+        self.research_nav = self._nav_button("Research", 1)
         nav.addWidget(self.research_nav)
-        self.keywords_nav = QPushButton("Keywords")
+        self.keywords_nav = self._nav_button("Keywords", 2)
         nav.addWidget(self.keywords_nav)
-        self.listings_nav = QPushButton("Listings")
+        self.listings_nav = self._nav_button("Listings", 3)
         nav.addWidget(self.listings_nav)
-        self.inventory_nav = QPushButton("Inventory")
+        self.inventory_nav = self._nav_button("Inventory", 5, on_show=self._refresh_inventory)
         nav.addWidget(self.inventory_nav)
-        self.alerts_nav = QPushButton("Alerts")
+        self.alerts_nav = self._nav_button("Alerts", 6, on_show=self._refresh_alerts)
         nav.addWidget(self.alerts_nav)
-        self.ads_nav = QPushButton("Ads")
+        self.ads_nav = self._nav_button("Ads", 7)
         nav.addWidget(self.ads_nav)
-        self.proposals_nav = QPushButton("Proposals")
+        self.proposals_nav = self._nav_button("Proposals", 8)
         nav.addWidget(self.proposals_nav)
         self.import_button = QPushButton("Import CSV")
         self.import_button.setObjectName("import_button")
@@ -179,10 +191,19 @@ class MainWindow(QMainWindow):
         self.export_button.clicked.connect(self.export_file)
         nav.addWidget(self.export_button)
         nav.addStretch()
-        self.settings_nav = QPushButton("Settings")
+        self.settings_nav = self._nav_button("Settings", 4)
         nav.addWidget(self.settings_nav)
-        nav.addWidget(QLabel("Local data stays on this PC"))
-        shell.addWidget(sidebar)
+        local_note = QLabel("Local data stays on this PC")
+        local_note.setObjectName("subtle")
+        local_note.setWordWrap(True)
+        nav.addWidget(local_note)
+        sidebar_scroll = QScrollArea()
+        sidebar_scroll.setObjectName("sidebar_scroll")
+        sidebar_scroll.setWidgetResizable(True)
+        sidebar_scroll.setFixedWidth(248)
+        sidebar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sidebar_scroll.setWidget(sidebar)
+        shell.addWidget(sidebar_scroll)
 
         self.stack = QStackedWidget()
         shell.addWidget(self.stack, 1)
@@ -215,11 +236,12 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setAlternatingRowColors(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         body.addWidget(self.table, 1)
         self.empty_label = QLabel("No orders yet\n\nImport an orders CSV to see sales here")
         self.empty_label.setObjectName("empty_state")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setStyleSheet("color: #68706C; background: #FFFFFF; border: 1px solid #E4E2DC; border-radius: 12px;")
+        self.empty_label.setStyleSheet("color: #68706C; background: #FFFFFF; border: 1px solid #E4E2DC; border-radius: 8px;")
         body.addWidget(self.empty_label, 1)
         self.status = QLabel("Import orders, costs and expenses to calculate profit")
         self.status.setObjectName("subtle")
@@ -232,16 +254,36 @@ class MainWindow(QMainWindow):
         self._build_alerts_page()
         self._build_ads_page()
         self._build_proposals_page()
-        self.overview_nav.clicked.connect(lambda: self.stack.setCurrentIndex(0))
-        self.research_nav.clicked.connect(lambda: self.stack.setCurrentIndex(1))
-        self.keywords_nav.clicked.connect(lambda: self.stack.setCurrentIndex(2))
-        self.listings_nav.clicked.connect(lambda: self.stack.setCurrentIndex(3))
-        self.settings_nav.clicked.connect(lambda: self.stack.setCurrentIndex(4))
-        self.inventory_nav.clicked.connect(lambda: (self._refresh_inventory(), self.stack.setCurrentIndex(5)))
-        self.alerts_nav.clicked.connect(lambda: (self._refresh_alerts(), self.stack.setCurrentIndex(6)))
-        self.ads_nav.clicked.connect(lambda: self.stack.setCurrentIndex(7))
-        self.proposals_nav.clicked.connect(lambda: self.stack.setCurrentIndex(8))
+        self._show_page(0)
         self.refresh()
+
+    def _nav_button(self, label: str, index: int, on_show=None) -> QPushButton:
+        button = QPushButton(label)
+        button.setObjectName("nav")
+        button.clicked.connect(lambda checked=False, i=index, cb=on_show: self._show_page(i, cb))
+        self._nav_buttons[index] = button
+        return button
+
+    def _show_page(self, index: int, on_show=None):
+        if on_show:
+            on_show()
+        self.stack.setCurrentIndex(index)
+        for page_index, button in self._nav_buttons.items():
+            button.setObjectName("nav_active" if page_index == index else "nav")
+            button.style().unpolish(button)
+            button.style().polish(button)
+
+    def _drop_job(self, job):
+        try:
+            self._jobs.remove(job)
+        except ValueError:
+            pass
+
+    def _set_network_busy(self, busy: bool):
+        self._busy = busy
+        for button in (self.amazon_search_button, self.web_search_button,
+                       self.ads_profiles_button, self.ads_campaigns_button, self.import_button):
+            button.setEnabled(not busy)
 
     def _new_page(self, title: str) -> tuple[QWidget, QVBoxLayout]:
         page = QWidget()
@@ -306,6 +348,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(subtitle)
         layout.addWidget(QLabel("Seller SKU"))
         self.listing_sku = QLineEdit()
+        self.listing_sku.editingFinished.connect(self._load_listing_draft)
         layout.addWidget(self.listing_sku)
         layout.addWidget(QLabel("Title"))
         self.listing_title = QLineEdit()
@@ -331,8 +374,9 @@ class MainWindow(QMainWindow):
 
     def _build_settings_page(self):
         _, layout = self._new_page("Connections")
-        subtitle = QLabel("Credentials are stored in Windows Credential Locker for the selected marketplace")
+        subtitle = QLabel("Credentials stay in the OS credential store for the selected marketplace. Values are never shown again after save")
         subtitle.setObjectName("subtle")
+        subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
         self._credential_inputs = {}
         fields = (
@@ -385,10 +429,28 @@ class MainWindow(QMainWindow):
         self.ads_table.setHorizontalHeaderLabels(["ID", "Name or country", "State or currency", "Budget"])
         self.ads_table.horizontalHeader().setStretchLastSection(True)
         self.ads_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.ads_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.ads_table.cellClicked.connect(self._ads_row_clicked)
+        self._ads_rows_are_profiles = False
         layout.addWidget(self.ads_table, 1)
 
+    def _ads_row_clicked(self, row: int, _column: int):
+        item = self.ads_table.item(row, 0)
+        if not (item and item.text().strip()):
+            return
+        if not self._ads_rows_are_profiles:
+            self.ads_status.setText("Campaign row selected · enter a profile ID above to reload")
+            return
+        self.ads_profile_id.setText(item.text().strip())
+        self.ads_status.setText(f"Selected profile {item.text().strip()} · Load campaigns when ready")
+
     def _start_ads(self, campaigns: bool):
+        if self._busy:
+            return
         profile = self.profile.currentData()
+        if not profile:
+            self.ads_status.setText("Select a marketplace profile")
+            return
         required = ("ads_client_id", "ads_client_secret", "ads_refresh_token")
         try:
             credentials = {field: self.vault.get(profile, field) for field in required}
@@ -400,17 +462,20 @@ class MainWindow(QMainWindow):
             return
         profile_id = self.ads_profile_id.text().strip() if campaigns else None
         if campaigns and not profile_id:
-            self.ads_status.setText("Enter an Ads profile ID")
+            self.ads_status.setText("Enter an Ads profile ID or click a profile row")
             return
         job = _AdsJob(profile, credentials, profile_id)
         self._jobs.append(job)
+        self._set_network_busy(True)
         self.ads_status.setText("Loading Amazon Ads data…")
-        job.signals.finished.connect(lambda result: self._ads_finished(job, result))
-        job.signals.failed.connect(lambda error: self._ads_failed(job, error))
+        job.signals.finished.connect(lambda result, j=job: self._ads_finished(j, result))
+        job.signals.failed.connect(lambda error, j=job: self._ads_failed(j, error))
         self.pool.start(job)
 
     def _ads_finished(self, job: _AdsJob, results):
-        self._jobs.remove(job)
+        self._drop_job(job)
+        self._set_network_busy(False)
+        self._ads_rows_are_profiles = not bool(job.profile_id)
         self.ads_table.setRowCount(len(results))
         for index, item in enumerate(results):
             if job.profile_id:
@@ -422,38 +487,42 @@ class MainWindow(QMainWindow):
                 values = [item.profile_id, item.country_code, item.currency_code, ""]
             for column, value in enumerate(values):
                 self.ads_table.setItem(index, column, QTableWidgetItem(value))
-        self.ads_status.setText(f"{len(results)} {'campaigns' if job.profile_id else 'profiles'} · Amazon Ads API")
+        kind = "campaigns" if job.profile_id else "profiles"
+        self.ads_status.setText(f"{len(results)} {kind} · Amazon Ads API" if results else f"No {kind} returned")
 
     def _ads_failed(self, job: _AdsJob, error: str):
-        self._jobs.remove(job)
+        self._drop_job(job)
+        self._set_network_busy(False)
         self.ads_status.setText(error)
 
     def _build_proposals_page(self):
         _, layout = self._new_page("Local proposals")
-        note = QLabel("Review-only bid and price proposals from sourced observations. Nothing is sent to Amazon")
+        note = QLabel("Review-only bid and price proposals from sourced observations. Nothing is sent to Amazon. Money fields use minor units (pence/cents)")
         note.setObjectName("subtle")
+        note.setWordWrap(True)
         layout.addWidget(note)
-        layout.addWidget(QLabel("Ad observation (minor units for money)"))
-        ad_row = QHBoxLayout()
+        layout.addWidget(QLabel("Ad observation"))
+        ad_grid = QGridLayout()
+        ad_grid.setHorizontalSpacing(8)
+        ad_grid.setVerticalSpacing(8)
         self.ad_clicks = QLineEdit(); self.ad_clicks.setPlaceholderText("Clicks")
         self.ad_spend = QLineEdit(); self.ad_spend.setPlaceholderText("Spend")
         self.ad_sales = QLineEdit(); self.ad_sales.setPlaceholderText("Attributed sales")
         self.ad_orders = QLineEdit(); self.ad_orders.setPlaceholderText("Orders")
         self.ad_bid = QLineEdit(); self.ad_bid.setPlaceholderText("Current bid")
-        for field in (self.ad_clicks, self.ad_spend, self.ad_sales, self.ad_orders, self.ad_bid):
-            ad_row.addWidget(field)
-        layout.addLayout(ad_row)
-        rule_row = QHBoxLayout()
+        for column, field in enumerate((self.ad_clicks, self.ad_spend, self.ad_sales, self.ad_orders, self.ad_bid)):
+            ad_grid.addWidget(field, 0, column)
         self.ad_target_acos = QLineEdit(); self.ad_target_acos.setPlaceholderText("Target ACoS %")
         self.ad_min_clicks = QLineEdit(); self.ad_min_clicks.setPlaceholderText("Min clicks")
         self.ad_step = QLineEdit(); self.ad_step.setPlaceholderText("Step %")
         self.ad_min_bid = QLineEdit(); self.ad_min_bid.setPlaceholderText("Min bid")
         self.ad_max_bid = QLineEdit(); self.ad_max_bid.setPlaceholderText("Max bid")
-        for field in (self.ad_target_acos, self.ad_min_clicks, self.ad_step, self.ad_min_bid, self.ad_max_bid):
-            rule_row.addWidget(field)
-        layout.addLayout(rule_row)
+        for column, field in enumerate((self.ad_target_acos, self.ad_min_clicks, self.ad_step, self.ad_min_bid, self.ad_max_bid)):
+            ad_grid.addWidget(field, 1, column)
+        layout.addLayout(ad_grid)
         ad_actions = QHBoxLayout()
         bid_button = QPushButton("Propose bid")
+        bid_button.setObjectName("primary")
         bid_button.clicked.connect(self._propose_bid)
         ad_actions.addWidget(bid_button)
         target_button = QPushButton("Propose target action")
@@ -461,8 +530,10 @@ class MainWindow(QMainWindow):
         ad_actions.addWidget(target_button)
         ad_actions.addStretch()
         layout.addLayout(ad_actions)
-        layout.addWidget(QLabel("Competing offer (minor units)"))
-        price_row = QHBoxLayout()
+        layout.addWidget(QLabel("Competing offer"))
+        price_grid = QGridLayout()
+        price_grid.setHorizontalSpacing(8)
+        price_grid.setVerticalSpacing(8)
         self.price_current = QLineEdit(); self.price_current.setPlaceholderText("Current price")
         self.price_competitor = QLineEdit(); self.price_competitor.setPlaceholderText("Competitor price")
         self.price_cost = QLineEdit(); self.price_cost.setPlaceholderText("Unit cost")
@@ -472,11 +543,13 @@ class MainWindow(QMainWindow):
         self.price_min = QLineEdit(); self.price_min.setPlaceholderText("Seller min")
         self.price_max = QLineEdit(); self.price_max.setPlaceholderText("Seller max")
         self.price_observed = QLineEdit(); self.price_observed.setPlaceholderText("Observed YYYY-MM-DD")
-        for field in (self.price_current, self.price_competitor, self.price_cost, self.price_fees,
-                      self.price_referral, self.price_margin, self.price_min, self.price_max, self.price_observed):
-            price_row.addWidget(field)
-        layout.addLayout(price_row)
+        fields = (self.price_current, self.price_competitor, self.price_cost, self.price_fees,
+                  self.price_referral, self.price_margin, self.price_min, self.price_max, self.price_observed)
+        for index, field in enumerate(fields):
+            price_grid.addWidget(field, index // 3, index % 3)
+        layout.addLayout(price_grid)
         price_button = QPushButton("Propose price")
+        price_button.setObjectName("primary")
         price_button.clicked.connect(self._propose_price)
         layout.addWidget(price_button)
         self.proposal_result = QTextEdit()
@@ -485,9 +558,17 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.proposal_result, 1)
         self.proposal_status = QLabel("Enter sourced observations to generate a review proposal")
         self.proposal_status.setObjectName("subtle")
+        self.proposal_status.setWordWrap(True)
         layout.addWidget(self.proposal_status)
 
     def _ad_observation_and_rule(self):
+        blanks = [name for name, field in (
+            ("clicks", self.ad_clicks), ("spend", self.ad_spend), ("sales", self.ad_sales),
+            ("orders", self.ad_orders), ("bid", self.ad_bid), ("target ACoS", self.ad_target_acos),
+            ("min clicks", self.ad_min_clicks), ("step", self.ad_step),
+            ("min bid", self.ad_min_bid), ("max bid", self.ad_max_bid)) if not field.text().strip()]
+        if blanks:
+            raise ValueError("Fill every ad field: " + ", ".join(blanks))
         observation = AdObservation(
             clicks=int(self.ad_clicks.text()), spend=int(self.ad_spend.text()),
             sales=int(self.ad_sales.text()), orders=int(self.ad_orders.text()),
@@ -502,7 +583,7 @@ class MainWindow(QMainWindow):
     def _propose_bid(self):
         try:
             proposal = recommend_bid(*self._ad_observation_and_rule())
-        except (InvalidOperation, ValueError) as exc:
+        except (InvalidOperation, ValueError, TypeError) as exc:
             self.proposal_status.setText(str(exc))
             return
         self.proposal_result.setPlainText(
@@ -513,7 +594,7 @@ class MainWindow(QMainWindow):
     def _propose_target(self):
         try:
             proposal = recommend_target(*self._ad_observation_and_rule())
-        except (InvalidOperation, ValueError) as exc:
+        except (InvalidOperation, ValueError, TypeError) as exc:
             self.proposal_status.setText(str(exc))
             return
         self.proposal_result.setPlainText(
@@ -535,13 +616,27 @@ class MainWindow(QMainWindow):
                 seller_max=int(self.price_max.text()),
                 observed_at=date.fromisoformat(self.price_observed.text().strip() or date.today().isoformat()))
             proposal = propose_price(inputs, as_of=date.today())
-        except (InvalidOperation, ValueError) as exc:
-            self.proposal_status.setText(str(exc))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            self.proposal_status.setText(str(exc) or "Check price inputs")
             return
         self.proposal_result.setPlainText(
             f"Price proposal\nStatus: {proposal.status}\nProposed price: {proposal.proposed_price}\n"
             f"Floor: {proposal.floor_price}\nReason: {proposal.reason}")
         self.proposal_status.setText("Local price proposal · not applied to Amazon")
+
+    def _load_listing_draft(self):
+        sku = self.listing_sku.text().strip()
+        profile_id = self.profile.currentData()
+        if not sku or not profile_id:
+            return
+        draft = self.store.get_listing_draft(profile_id, sku)
+        if not draft:
+            return
+        self.listing_title.setText(draft["title"])
+        self.listing_bullets.setPlainText("\n".join(draft.get("bullets") or []))
+        self.listing_description.setPlainText(draft.get("description") or "")
+        self.listing_backend.setText(draft.get("backend_terms") or "")
+        self.draft_status.setText(f"Loaded revision {draft['revision']} for {sku}")
 
     def _build_inventory_page(self):
         _, layout = self._new_page("Inventory")
@@ -678,9 +773,11 @@ class MainWindow(QMainWindow):
         latest = max(snapshots, key=lambda row: (row["observed_at"], row["id"]))
         try:
             forecast = forecast_stock(latest["fulfillable"], latest["inbound"],
-                Decimal(self.inventory_velocity.text()), int(self.inventory_lead.text()),
-                int(self.inventory_safety.text()), date.fromisoformat(latest["observed_at"]))
-        except (ValueError, ArithmeticError) as exc:
+                Decimal(self.inventory_velocity.text().strip() or "0"),
+                int(self.inventory_lead.text().strip() or "0"),
+                int(self.inventory_safety.text().strip() or "0"),
+                date.fromisoformat(latest["observed_at"]))
+        except (InvalidOperation, ValueError, ArithmeticError) as exc:
             self.inventory_status.setText(f"Check forecast inputs: {exc}")
             return
         if forecast.status == "unknown":
@@ -753,11 +850,16 @@ class MainWindow(QMainWindow):
         self.connection_status.setText("Saved: " + ", ".join(saved) if saved else "No new credentials entered")
 
     def _start_research(self, provider: str):
+        if self._busy:
+            return
         query = self.research_query.text().strip()
         if not query:
             self.research_status.setText("Enter a product or supplier query")
             return
         profile_id = self.profile.currentData()
+        if not profile_id:
+            self.research_status.setText("Select a marketplace profile")
+            return
         required = ("tavily_api_key",) if provider == "web" else (
             "lwa_client_id", "lwa_client_secret", "lwa_refresh_token")
         try:
@@ -772,13 +874,15 @@ class MainWindow(QMainWindow):
         profile = next(item for item in self.store.list_profiles() if item.id == profile_id)
         job = _ResearchJob(provider, profile, credentials, query)
         self._jobs.append(job)
+        self._set_network_busy(True)
         self.research_status.setText("Searching…")
-        job.signals.finished.connect(lambda result: self._research_finished(job, result))
-        job.signals.failed.connect(lambda error: self._research_failed(job, error))
+        job.signals.finished.connect(lambda result, j=job: self._research_finished(j, result))
+        job.signals.failed.connect(lambda error, j=job: self._research_failed(j, error))
         self.pool.start(job)
 
     def _research_finished(self, job: _ResearchJob, result):
-        self._jobs.remove(job)
+        self._drop_job(job)
+        self._set_network_busy(False)
         if job.provider == "web":
             self.store.save_research_leads(job.profile.id, result)
         self.research_table.setRowCount(len(result))
@@ -787,10 +891,13 @@ class MainWindow(QMainWindow):
                       ["Amazon catalog", item.title, item.asin])
             for column, value in enumerate(values):
                 self.research_table.setItem(index, column, QTableWidgetItem(value))
-        self.research_status.setText(f"{len(result)} results · Source: {'Tavily web' if job.provider == 'web' else 'Amazon catalog'}")
+        source = "Tavily web" if job.provider == "web" else "Amazon catalog"
+        self.research_status.setText(
+            f"{len(result)} results · Source: {source}" if result else f"No results · Source: {source}")
 
     def _research_failed(self, job: _ResearchJob, error: str):
-        self._jobs.remove(job)
+        self._drop_job(job)
+        self._set_network_busy(False)
         self.research_status.setText(error)
 
     def _money(self, amount: int | None) -> str:
@@ -833,6 +940,11 @@ class MainWindow(QMainWindow):
         self._refresh_alerts()
 
     def import_file(self):
+        if self._busy:
+            return
+        if not self.profile.currentData():
+            self.status.setText("Select a marketplace profile before importing")
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Import seller data", "", "CSV files (*.csv)")
         if not path:
             return
@@ -840,12 +952,12 @@ class MainWindow(QMainWindow):
             self, "Import type", "Data in this file", ["orders", "costs", "expenses", "stock"], 0, False)
         if not ok:
             return
-        self.import_button.setEnabled(False)
+        self._set_network_busy(True)
         self.status.setText("Importing…")
         job = _ImportJob(self.store, self.profile.currentData(), kind, path)
         self._jobs.append(job)
-        job.signals.finished.connect(lambda result: self._import_finished(job, result))
-        job.signals.failed.connect(lambda error: self._import_failed(job, error))
+        job.signals.finished.connect(lambda result, j=job: self._import_finished(j, result))
+        job.signals.failed.connect(lambda error, j=job: self._import_failed(j, error))
         self.pool.start(job)
 
     def export_file(self):
@@ -864,8 +976,8 @@ class MainWindow(QMainWindow):
         self.status.setText(f"Exported {count} {kind} rows")
 
     def _import_finished(self, job: _ImportJob, result):
-        self._jobs.remove(job)
-        self.import_button.setEnabled(True)
+        self._drop_job(job)
+        self._set_network_busy(False)
         if result.rejected:
             detail = "\n".join(f"Row {line}: {reason}" for line, reason in result.rejected[:10])
             QMessageBox.warning(self, "Import rejected", detail)
@@ -877,7 +989,7 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def _import_failed(self, job: _ImportJob, error: str):
-        self._jobs.remove(job)
-        self.import_button.setEnabled(True)
+        self._drop_job(job)
+        self._set_network_busy(False)
         self.status.setText("Import failed")
         QMessageBox.warning(self, "Import failed", error)

@@ -54,6 +54,8 @@ def test_research_and_listing_workspace(tmp_path, monkeypatch):
 
     window.proposals_nav.click()
     assert window.stack.currentIndex() == 8
+    window._propose_bid()
+    assert "Fill every ad field" in window.proposal_status.text()
     window.ad_clicks.setText("20")
     window.ad_spend.setText("1000")
     window.ad_sales.setText("2000")
@@ -67,4 +69,10 @@ def test_research_and_listing_workspace(tmp_path, monkeypatch):
     window._propose_bid()
     assert "Bid proposal" in window.proposal_result.toPlainText()
     assert "not applied to Amazon" in window.proposal_status.text()
+
+    window.listings_nav.click()
+    window.listing_sku.setText("MUG")
+    window._load_listing_draft()
+    assert window.listing_title.text() == "Travel mug"
+    assert "Loaded revision" in window.draft_status.text()
     window.close()

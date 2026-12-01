@@ -97,9 +97,13 @@ class Store:
                 db.execute("UPDATE schema_version SET version = 7 WHERE version < 7")
 
     def _connect(self):
-        db = sqlite3.connect(self.path)
+        # Workers and the UI both open short-lived connections; allow cross-thread
+        # use and wait briefly instead of raising "database is locked".
+        db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("PRAGMA busy_timeout = 30000")
         return db
 
     def add_profile(self, profile: MarketplaceProfile):
