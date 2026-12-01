@@ -22,42 +22,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
       - name: Build one-file executable
-        shell: pwsh
-        run: |
-          $pyside = python -c "import PySide6, pathlib; print(pathlib.Path(PySide6.__file__).parent)"
-          $args = @(
-            '--noconfirm','--clean','--onefile','--windowed','--name','AlooSeller',
-            '--paths','src','--collect-submodules','aloo_seller',
-            '--collect-binaries','PySide6'
-          )
-          $icu = @(Get-ChildItem -Path $pyside -Filter 'icu*.dll' -ErrorAction SilentlyContinue)
-          if (-not $icu) {
-            Write-Host 'PySide6 tree has no ICU DLLs; downloading Unicode ICU 74.2 win64 binaries'
-            $zip = Join-Path $env:RUNNER_TEMP 'icu-win64.zip'
-            Invoke-WebRequest -Uri 'https://github.com/unicode-org/icu/releases/download/release-74-2/icu4c-74_2-Win64-MSVC2019.zip' -OutFile $zip
-            $icuRoot = Join-Path $env:RUNNER_TEMP 'icu-win64'
-            Expand-Archive -Path $zip -DestinationPath $icuRoot -Force
-            $stage = Join-Path $env:RUNNER_TEMP 'icu-stage'
-            New-Item -ItemType Directory -Force -Path $stage | Out-Null
-            $uc = Get-ChildItem -Path $icuRoot -Recurse -Filter 'icuuc*.dll' | Select-Object -First 1
-            $dt = Get-ChildItem -Path $icuRoot -Recurse -Filter 'icudt*.dll' | Select-Object -First 1
-            $in = Get-ChildItem -Path $icuRoot -Recurse -Filter 'icuin*.dll' | Select-Object -First 1
-            if (-not $uc -or -not $dt) { throw 'ICU zip missing icuuc/icudt DLLs' }
-            # Qt6Core imports unversioned icuuc.dll; keep versioned data/in DLLs for its deps.
-            Copy-Item $uc.FullName (Join-Path $stage 'icuuc.dll')
-            Copy-Item $dt.FullName (Join-Path $stage $dt.Name)
-            if ($in) { Copy-Item $in.FullName (Join-Path $stage $in.Name) }
-            $icu = @(Get-ChildItem -Path $stage -Filter 'icu*.dll')
-          }
-          foreach ($dll in $icu) {
-            $args += '--add-binary'
-            $args += "$($dll.FullName);PySide6"
-            Write-Host "Bundling $($dll.Name)"
-          }
-          if (-not ($args | Where-Object { $_ -like '*icuuc.dll*' })) {
-            throw 'icuuc.dll could not be bundled; aborting Windows package'
-          }
-          pyinstaller @args src/aloo_seller/launcher.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name AlooSeller --paths src --collect-submodules aloo_seller src/aloo_seller/launcher.py
       - name: Smoke test executable
         shell: pwsh
         run: |
@@ -68,9 +33,9 @@ jobs:
           $gui = Join-Path $env:RUNNER_TEMP 'aloo-gui-smoke'
           $env:QT_QPA_PLATFORM = 'offscreen'
           $guiProcess = Start-Process -FilePath .\dist\AlooSeller.exe -ArgumentList @('--gui-smoke', $gui) -PassThru
-          if (-not $guiProcess.WaitForExit(180000)) {
+          if (-not $guiProcess.WaitForExit(120000)) {
             Stop-Process -Id $guiProcess.Id -Force
-            throw 'GUI smoke timed out after 180 seconds'
+            throw 'GUI smoke timed out after 120 seconds'
           }
           if ($guiProcess.ExitCode -ne 0) { throw "GUI smoke failed: $($guiProcess.ExitCode)" }
       - name: Write checksum

@@ -38,6 +38,6 @@ Open **Settings** and enter the LWA client ID, client secret, refresh token, and
 
 The Windows workflow builds `AlooSeller.exe` as one file, runs its smoke mode, and uploads the executable and SHA-256 checksum as the `AlooSeller-windows-x64` artifact. For a local service smoke check: `python -m aloo_seller --smoke /tmp/aloo-smoke`.
 
-Wine (64-bit): `WINEARCH=win64 wine64 AlooSeller.exe --smoke Z:\\tmp\\aloo-smoke` verifies the non-GUI path. Full Qt UI under Wine needs the packaged PySide6 binaries (including ICU) from a current Windows build artifact.
+Wine (64-bit): `WINEARCH=win64 /usr/lib/wine/wine64 AlooSeller.exe --smoke Z:\\tmp\\aloo-smoke` verifies import, FIFO profit and local DB creation. The Qt desktop UI still needs a real Windows host (or a Wine prefix with matching VC++/ICU support); Wine 9 without those runtimes fails importing QtWidgets.
 
 UI direction uses [unslop](https://github.com/heydamir/unslop), by Damir Sokolovsky, CC BY 4.0.
