@@ -34,10 +34,20 @@ jobs:
           if (-not $icu) {
             Write-Host 'PySide6 tree has no ICU DLLs; downloading Unicode ICU 74.2 win64 binaries'
             $zip = Join-Path $env:RUNNER_TEMP 'icu-win64.zip'
-            Invoke-WebRequest -Uri 'https://github.com/unicode-org/icu/releases/download/release-74-2/icu4c-74_2-Win64-MSVC2022.zip' -OutFile $zip
+            Invoke-WebRequest -Uri 'https://github.com/unicode-org/icu/releases/download/release-74-2/icu4c-74_2-Win64-MSVC2019.zip' -OutFile $zip
             $icuRoot = Join-Path $env:RUNNER_TEMP 'icu-win64'
             Expand-Archive -Path $zip -DestinationPath $icuRoot -Force
-            $icu = @(Get-ChildItem -Path $icuRoot -Recurse -Filter 'icu*.dll')
+            $stage = Join-Path $env:RUNNER_TEMP 'icu-stage'
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            $uc = Get-ChildItem -Path $icuRoot -Recurse -Filter 'icuuc*.dll' | Select-Object -First 1
+            $dt = Get-ChildItem -Path $icuRoot -Recurse -Filter 'icudt*.dll' | Select-Object -First 1
+            $in = Get-ChildItem -Path $icuRoot -Recurse -Filter 'icuin*.dll' | Select-Object -First 1
+            if (-not $uc -or -not $dt) { throw 'ICU zip missing icuuc/icudt DLLs' }
+            # Qt6Core imports unversioned icuuc.dll; keep versioned data/in DLLs for its deps.
+            Copy-Item $uc.FullName (Join-Path $stage 'icuuc.dll')
+            Copy-Item $dt.FullName (Join-Path $stage $dt.Name)
+            if ($in) { Copy-Item $in.FullName (Join-Path $stage $in.Name) }
+            $icu = @(Get-ChildItem -Path $stage -Filter 'icu*.dll')
           }
           foreach ($dll in $icu) {
             $args += '--add-binary'
