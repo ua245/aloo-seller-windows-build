@@ -30,13 +30,22 @@ jobs:
             '--paths','src','--collect-submodules','aloo_seller',
             '--collect-binaries','PySide6','--collect-data','PySide6'
           )
-          Get-ChildItem -Path $pyside -Filter 'icu*.dll' -ErrorAction SilentlyContinue | ForEach-Object {
-            $args += '--add-binary'
-            $args += "$($_.FullName);PySide6"
-            Write-Host "Bundling $($_.Name)"
+          $icu = @(Get-ChildItem -Path $pyside -Filter 'icu*.dll' -ErrorAction SilentlyContinue)
+          if (-not $icu) {
+            Write-Host 'PySide6 tree has no ICU DLLs; downloading Unicode ICU 74.2 win64 binaries'
+            $zip = Join-Path $env:RUNNER_TEMP 'icu-win64.zip'
+            Invoke-WebRequest -Uri 'https://github.com/unicode-org/icu/releases/download/release-74-2/icu4c-74_2-Win64-MSVC2022.zip' -OutFile $zip
+            $icuRoot = Join-Path $env:RUNNER_TEMP 'icu-win64'
+            Expand-Archive -Path $zip -DestinationPath $icuRoot -Force
+            $icu = @(Get-ChildItem -Path $icuRoot -Recurse -Filter 'icu*.dll')
           }
-          if (-not ($args -contains 'icuuc.dll' -or ($args | Where-Object { $_ -like '*icuuc.dll*' }))) {
-            Write-Warning 'icuuc.dll was not found beside PySide6; Wine Qt loads may fail'
+          foreach ($dll in $icu) {
+            $args += '--add-binary'
+            $args += "$($dll.FullName);PySide6"
+            Write-Host "Bundling $($dll.Name)"
+          }
+          if (-not ($args | Where-Object { $_ -like '*icuuc.dll*' })) {
+            throw 'icuuc.dll could not be bundled; aborting Windows package'
           }
           pyinstaller @args src/aloo_seller/launcher.py
       - name: Smoke test executable
