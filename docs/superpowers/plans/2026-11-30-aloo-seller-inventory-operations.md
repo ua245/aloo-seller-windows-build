@@ -57,4 +57,4 @@
 
 ### Task 5: Windows verification
 
-- [ ] Run actionlint and full pytest, push to the authorized public Windows build repo, verify executable smoke, download artifact and check SHA-256.
+- [x] Run actionlint and full pytest, push to the authorized public Windows build repo, verify executable smoke, download artifact and check SHA-256.

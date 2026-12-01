@@ -60,8 +60,8 @@
 
 **Files:** Modify `.github/workflows/windows-build.yml` only if packaging needs keyring hidden imports; update `README.md` with build link and verified status.
 
-- [ ] Run actionlint, full pytest, Linux one-file smoke, then push to the authorized `ua245/aloo-seller-windows-build` repository.
-- [ ] Wait for Windows tests, build and executable smoke. Download the artifact and verify SHA-256 before reporting the new `.exe`.
+- [x] Run actionlint, full pytest, Linux one-file smoke, then push to the authorized `ua245/aloo-seller-windows-build` repository.
+- [x] Wait for Windows tests, build and executable smoke. Download the artifact and verify SHA-256 before reporting the new `.exe`.
 
 ## Source contracts
 

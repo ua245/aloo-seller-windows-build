@@ -21,4 +21,4 @@
 
 - [x] Test marketplace-scoped CSV export with provenance columns and no credential fields.
 - [x] Add `exports.py`, desktop actions where appropriate, README details.
-- [ ] Run full pytest, Windows package smoke and checksum verification.
+- [x] Run full pytest, Windows package smoke and checksum verification.
