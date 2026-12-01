@@ -22,7 +22,11 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
       - name: Build one-file executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name AlooSeller --paths src --collect-submodules aloo_seller src/aloo_seller/launcher.py
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed --name AlooSeller
+          --paths src --collect-submodules aloo_seller
+          --collect-binaries PySide6 --collect-data PySide6
+          src/aloo_seller/launcher.py
       - name: Smoke test executable
         shell: pwsh
         run: |
