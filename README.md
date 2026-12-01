@@ -26,7 +26,7 @@ Missing cost batches leave net profit unavailable. Imported data is labelled as 
 
 **Alerts** stores listing changes with source and reference. Resolve an alert with a note while preserving its evidence. The backend can identify inventory discrepancy leads from lost/found events with complete references; these are candidates for human review, not reimbursement claims. Automatic SP-API inventory sync, listing monitoring and reimbursement submission are not wired up in this build.
 
-**Export CSV** writes selected marketplace records with currency and source fields. Ad decision and repricing functions are present as backend proposal logic; they require sourced ad and offer observations before they can make useful account-specific recommendations. They do not apply bids or prices to Amazon.
+**Export CSV** writes selected marketplace records with currency and source fields. **Ads** can list Advertising profiles and Sponsored Products campaigns after Ads API credentials are saved in Settings. **Proposals** runs local bid, target, and price recommendations from sourced observations you enter; they require review and never write bids or prices to Amazon.
 
 ## Connections and research
 

@@ -48,4 +48,23 @@ def test_research_and_listing_workspace(tmp_path, monkeypatch):
     window.tavily_key.setText("tvly-local")
     window.save_credentials_button.click()
     assert vault.get("uk", "tavily_api_key") == "tvly-local"
+    window.ads_nav.click()
+    window.ads_profiles_button.click()
+    assert "Ads credentials" in window.ads_status.text()
+
+    window.proposals_nav.click()
+    assert window.stack.currentIndex() == 8
+    window.ad_clicks.setText("20")
+    window.ad_spend.setText("1000")
+    window.ad_sales.setText("2000")
+    window.ad_orders.setText("4")
+    window.ad_bid.setText("100")
+    window.ad_target_acos.setText("30")
+    window.ad_min_clicks.setText("10")
+    window.ad_step.setText("10")
+    window.ad_min_bid.setText("50")
+    window.ad_max_bid.setText("200")
+    window._propose_bid()
+    assert "Bid proposal" in window.proposal_result.toPlainText()
+    assert "not applied to Amazon" in window.proposal_status.text()
     window.close()

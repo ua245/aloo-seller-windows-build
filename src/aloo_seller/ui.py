@@ -1,5 +1,5 @@
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
 from PySide6.QtGui import QFont
@@ -9,12 +9,15 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from .ads import AdObservation, AdRule, recommend_bid, recommend_target
 from .amazon import AmazonClient
+from .ads_client import AdsClient
 from .finance import calculate_profit
 from .exports import export_table
 from .imports import import_csv
 from .inventory import forecast_stock
 from .keywords import analyze_coverage
+from .repricing import RepriceInput, propose_price
 from .store import Store
 from .tavily import TavilyResearch
 from .vault import CredentialVault
@@ -75,6 +78,24 @@ class _ResearchJob(QRunnable):
                     adapter = AmazonClient(client, self.credentials["lwa_client_id"],
                                            self.credentials["lwa_client_secret"], self.credentials["lwa_refresh_token"])
                     result = adapter.search_catalog(self.profile, self.query)
+            self.signals.finished.emit(result)
+        except Exception as exc:
+            self.signals.failed.emit(str(exc))
+
+
+class _AdsJob(QRunnable):
+    def __init__(self, marketplace: str, credentials: dict, profile_id: str | None):
+        super().__init__()
+        self.marketplace, self.credentials, self.profile_id = marketplace, credentials, profile_id
+        self.signals = _ImportSignals()
+
+    def run(self):
+        try:
+            with httpx.Client() as client:
+                adapter = AdsClient(client, self.credentials["ads_client_id"],
+                                    self.credentials["ads_client_secret"], self.credentials["ads_refresh_token"])
+                result = (adapter.list_sp_campaigns(self.marketplace, self.profile_id)
+                          if self.profile_id else adapter.list_profiles(self.marketplace))
             self.signals.finished.emit(result)
         except Exception as exc:
             self.signals.failed.emit(str(exc))
@@ -146,6 +167,10 @@ class MainWindow(QMainWindow):
         nav.addWidget(self.inventory_nav)
         self.alerts_nav = QPushButton("Alerts")
         nav.addWidget(self.alerts_nav)
+        self.ads_nav = QPushButton("Ads")
+        nav.addWidget(self.ads_nav)
+        self.proposals_nav = QPushButton("Proposals")
+        nav.addWidget(self.proposals_nav)
         self.import_button = QPushButton("Import CSV")
         self.import_button.setObjectName("import_button")
         self.import_button.clicked.connect(self.import_file)
@@ -205,6 +230,8 @@ class MainWindow(QMainWindow):
         self._build_settings_page()
         self._build_inventory_page()
         self._build_alerts_page()
+        self._build_ads_page()
+        self._build_proposals_page()
         self.overview_nav.clicked.connect(lambda: self.stack.setCurrentIndex(0))
         self.research_nav.clicked.connect(lambda: self.stack.setCurrentIndex(1))
         self.keywords_nav.clicked.connect(lambda: self.stack.setCurrentIndex(2))
@@ -212,6 +239,8 @@ class MainWindow(QMainWindow):
         self.settings_nav.clicked.connect(lambda: self.stack.setCurrentIndex(4))
         self.inventory_nav.clicked.connect(lambda: (self._refresh_inventory(), self.stack.setCurrentIndex(5)))
         self.alerts_nav.clicked.connect(lambda: (self._refresh_alerts(), self.stack.setCurrentIndex(6)))
+        self.ads_nav.clicked.connect(lambda: self.stack.setCurrentIndex(7))
+        self.proposals_nav.clicked.connect(lambda: self.stack.setCurrentIndex(8))
         self.refresh()
 
     def _new_page(self, title: str) -> tuple[QWidget, QVBoxLayout]:
@@ -312,6 +341,9 @@ class MainWindow(QMainWindow):
             ("Amazon refresh token", "lwa_refresh_token", True),
             ("Seller ID", "seller_id", False),
             ("Tavily API key", "tavily_api_key", True),
+            ("Amazon Ads client ID", "ads_client_id", False),
+            ("Amazon Ads client secret", "ads_client_secret", True),
+            ("Amazon Ads refresh token", "ads_refresh_token", True),
         )
         for label, field, secret in fields:
             layout.addWidget(QLabel(label))
@@ -329,6 +361,187 @@ class MainWindow(QMainWindow):
         self.connection_status.setObjectName("subtle")
         layout.addWidget(self.connection_status)
         layout.addStretch()
+
+    def _build_ads_page(self):
+        _, layout = self._new_page("Advertising")
+        subtitle = QLabel("Read-only Amazon Ads profiles and Sponsored Products campaigns")
+        subtitle.setObjectName("subtle")
+        layout.addWidget(subtitle)
+        row = QHBoxLayout()
+        self.ads_profiles_button = QPushButton("Find Ads profiles")
+        self.ads_profiles_button.clicked.connect(lambda: self._start_ads(False))
+        row.addWidget(self.ads_profiles_button)
+        self.ads_profile_id = QLineEdit()
+        self.ads_profile_id.setPlaceholderText("Ads profile ID")
+        row.addWidget(self.ads_profile_id, 1)
+        self.ads_campaigns_button = QPushButton("Load Sponsored campaigns")
+        self.ads_campaigns_button.clicked.connect(lambda: self._start_ads(True))
+        row.addWidget(self.ads_campaigns_button)
+        layout.addLayout(row)
+        self.ads_status = QLabel("Add Ads credentials in Settings, then find a profile")
+        self.ads_status.setObjectName("subtle")
+        layout.addWidget(self.ads_status)
+        self.ads_table = QTableWidget(0, 4)
+        self.ads_table.setHorizontalHeaderLabels(["ID", "Name or country", "State or currency", "Budget"])
+        self.ads_table.horizontalHeader().setStretchLastSection(True)
+        self.ads_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.ads_table, 1)
+
+    def _start_ads(self, campaigns: bool):
+        profile = self.profile.currentData()
+        required = ("ads_client_id", "ads_client_secret", "ads_refresh_token")
+        try:
+            credentials = {field: self.vault.get(profile, field) for field in required}
+        except Exception:
+            self.ads_status.setText("Credential store unavailable")
+            return
+        if any(not value for value in credentials.values()):
+            self.ads_status.setText("Ads credentials missing. Add them in Settings")
+            return
+        profile_id = self.ads_profile_id.text().strip() if campaigns else None
+        if campaigns and not profile_id:
+            self.ads_status.setText("Enter an Ads profile ID")
+            return
+        job = _AdsJob(profile, credentials, profile_id)
+        self._jobs.append(job)
+        self.ads_status.setText("Loading Amazon Ads data…")
+        job.signals.finished.connect(lambda result: self._ads_finished(job, result))
+        job.signals.failed.connect(lambda error: self._ads_failed(job, error))
+        self.pool.start(job)
+
+    def _ads_finished(self, job: _AdsJob, results):
+        self._jobs.remove(job)
+        self.ads_table.setRowCount(len(results))
+        for index, item in enumerate(results):
+            if job.profile_id:
+                budget = ""
+                if isinstance(item.budget, dict) and item.budget.get("amount") is not None:
+                    budget = f"{item.budget['amount']} {item.budget.get('type') or ''}".strip()
+                values = [item.campaign_id, item.name, item.state, budget]
+            else:
+                values = [item.profile_id, item.country_code, item.currency_code, ""]
+            for column, value in enumerate(values):
+                self.ads_table.setItem(index, column, QTableWidgetItem(value))
+        self.ads_status.setText(f"{len(results)} {'campaigns' if job.profile_id else 'profiles'} · Amazon Ads API")
+
+    def _ads_failed(self, job: _AdsJob, error: str):
+        self._jobs.remove(job)
+        self.ads_status.setText(error)
+
+    def _build_proposals_page(self):
+        _, layout = self._new_page("Local proposals")
+        note = QLabel("Review-only bid and price proposals from sourced observations. Nothing is sent to Amazon")
+        note.setObjectName("subtle")
+        layout.addWidget(note)
+        layout.addWidget(QLabel("Ad observation (minor units for money)"))
+        ad_row = QHBoxLayout()
+        self.ad_clicks = QLineEdit(); self.ad_clicks.setPlaceholderText("Clicks")
+        self.ad_spend = QLineEdit(); self.ad_spend.setPlaceholderText("Spend")
+        self.ad_sales = QLineEdit(); self.ad_sales.setPlaceholderText("Attributed sales")
+        self.ad_orders = QLineEdit(); self.ad_orders.setPlaceholderText("Orders")
+        self.ad_bid = QLineEdit(); self.ad_bid.setPlaceholderText("Current bid")
+        for field in (self.ad_clicks, self.ad_spend, self.ad_sales, self.ad_orders, self.ad_bid):
+            ad_row.addWidget(field)
+        layout.addLayout(ad_row)
+        rule_row = QHBoxLayout()
+        self.ad_target_acos = QLineEdit(); self.ad_target_acos.setPlaceholderText("Target ACoS %")
+        self.ad_min_clicks = QLineEdit(); self.ad_min_clicks.setPlaceholderText("Min clicks")
+        self.ad_step = QLineEdit(); self.ad_step.setPlaceholderText("Step %")
+        self.ad_min_bid = QLineEdit(); self.ad_min_bid.setPlaceholderText("Min bid")
+        self.ad_max_bid = QLineEdit(); self.ad_max_bid.setPlaceholderText("Max bid")
+        for field in (self.ad_target_acos, self.ad_min_clicks, self.ad_step, self.ad_min_bid, self.ad_max_bid):
+            rule_row.addWidget(field)
+        layout.addLayout(rule_row)
+        ad_actions = QHBoxLayout()
+        bid_button = QPushButton("Propose bid")
+        bid_button.clicked.connect(self._propose_bid)
+        ad_actions.addWidget(bid_button)
+        target_button = QPushButton("Propose target action")
+        target_button.clicked.connect(self._propose_target)
+        ad_actions.addWidget(target_button)
+        ad_actions.addStretch()
+        layout.addLayout(ad_actions)
+        layout.addWidget(QLabel("Competing offer (minor units)"))
+        price_row = QHBoxLayout()
+        self.price_current = QLineEdit(); self.price_current.setPlaceholderText("Current price")
+        self.price_competitor = QLineEdit(); self.price_competitor.setPlaceholderText("Competitor price")
+        self.price_cost = QLineEdit(); self.price_cost.setPlaceholderText("Unit cost")
+        self.price_fees = QLineEdit(); self.price_fees.setPlaceholderText("Fixed fees")
+        self.price_referral = QLineEdit(); self.price_referral.setPlaceholderText("Referral %")
+        self.price_margin = QLineEdit(); self.price_margin.setPlaceholderText("Min margin %")
+        self.price_min = QLineEdit(); self.price_min.setPlaceholderText("Seller min")
+        self.price_max = QLineEdit(); self.price_max.setPlaceholderText("Seller max")
+        self.price_observed = QLineEdit(); self.price_observed.setPlaceholderText("Observed YYYY-MM-DD")
+        for field in (self.price_current, self.price_competitor, self.price_cost, self.price_fees,
+                      self.price_referral, self.price_margin, self.price_min, self.price_max, self.price_observed):
+            price_row.addWidget(field)
+        layout.addLayout(price_row)
+        price_button = QPushButton("Propose price")
+        price_button.clicked.connect(self._propose_price)
+        layout.addWidget(price_button)
+        self.proposal_result = QTextEdit()
+        self.proposal_result.setReadOnly(True)
+        self.proposal_result.setPlaceholderText("Proposal status, action, and reason appear here")
+        layout.addWidget(self.proposal_result, 1)
+        self.proposal_status = QLabel("Enter sourced observations to generate a review proposal")
+        self.proposal_status.setObjectName("subtle")
+        layout.addWidget(self.proposal_status)
+
+    def _ad_observation_and_rule(self):
+        observation = AdObservation(
+            clicks=int(self.ad_clicks.text()), spend=int(self.ad_spend.text()),
+            sales=int(self.ad_sales.text()), orders=int(self.ad_orders.text()),
+            bid=int(self.ad_bid.text()))
+        rule = AdRule(
+            target_acos_percent=Decimal(self.ad_target_acos.text()),
+            min_clicks=int(self.ad_min_clicks.text()),
+            step_percent=Decimal(self.ad_step.text()),
+            min_bid=int(self.ad_min_bid.text()), max_bid=int(self.ad_max_bid.text()))
+        return observation, rule
+
+    def _propose_bid(self):
+        try:
+            proposal = recommend_bid(*self._ad_observation_and_rule())
+        except (InvalidOperation, ValueError) as exc:
+            self.proposal_status.setText(str(exc))
+            return
+        self.proposal_result.setPlainText(
+            f"Bid proposal\nStatus: {proposal.status}\nAction: {proposal.action}\n"
+            f"Proposed bid: {proposal.proposed_bid}\nReason: {proposal.reason}")
+        self.proposal_status.setText("Local bid proposal · not applied to Amazon")
+
+    def _propose_target(self):
+        try:
+            proposal = recommend_target(*self._ad_observation_and_rule())
+        except (InvalidOperation, ValueError) as exc:
+            self.proposal_status.setText(str(exc))
+            return
+        self.proposal_result.setPlainText(
+            f"Target proposal\nStatus: {proposal.status}\nAction: {proposal.action}\n"
+            f"Reason: {proposal.reason}")
+        self.proposal_status.setText("Local target proposal · not applied to Amazon")
+
+    def _propose_price(self):
+        try:
+            competitor = self.price_competitor.text().strip()
+            inputs = RepriceInput(
+                current_price=int(self.price_current.text()),
+                competitor_price=None if not competitor else int(competitor),
+                unit_cost=int(self.price_cost.text()),
+                fixed_fees=int(self.price_fees.text()),
+                referral_fee_percent=Decimal(self.price_referral.text()),
+                min_margin_percent=Decimal(self.price_margin.text()),
+                seller_min=int(self.price_min.text()),
+                seller_max=int(self.price_max.text()),
+                observed_at=date.fromisoformat(self.price_observed.text().strip() or date.today().isoformat()))
+            proposal = propose_price(inputs, as_of=date.today())
+        except (InvalidOperation, ValueError) as exc:
+            self.proposal_status.setText(str(exc))
+            return
+        self.proposal_result.setPlainText(
+            f"Price proposal\nStatus: {proposal.status}\nProposed price: {proposal.proposed_price}\n"
+            f"Floor: {proposal.floor_price}\nReason: {proposal.reason}")
+        self.proposal_status.setText("Local price proposal · not applied to Amazon")
 
     def _build_inventory_page(self):
         _, layout = self._new_page("Inventory")
