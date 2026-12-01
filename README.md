@@ -38,6 +38,6 @@ Open **Settings** and enter the LWA client ID, client secret, refresh token, and
 
 The Windows workflow builds `AlooSeller.exe` as one file, runs its smoke mode, and uploads the executable and SHA-256 checksum as the `AlooSeller-windows-x64` artifact. For a local service smoke check: `python -m aloo_seller --smoke /tmp/aloo-smoke`.
 
-Wine (64-bit): the packaged exe uses the console subsystem and ships `icuuc.dll` so Qt can load under Wine. Example: `WINEARCH=win64 /usr/lib/wine/wine64 AlooSeller.exe`.
+Wine (64-bit): the packaged exe uses the console subsystem so the embedded Python interpreter can start. For the Qt UI under Wine, place matching `icuuc.dll` / `icudt*.dll` in the Wine `system32` (PySide6 Essentials does not ship ICU). Example: `WINEARCH=win64 /usr/lib/wine/wine64 AlooSeller.exe`.
 
 UI direction uses [unslop](https://github.com/heydamir/unslop), by Damir Sokolovsky, CC BY 4.0.
